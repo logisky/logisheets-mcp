@@ -28,6 +28,7 @@ import {
 } from 'logisheets-logician'
 import type {Tool} from 'logisheets-logician'
 import {createLifecycleTools} from './lifecycle.js'
+import {createReviewTools} from './review-tools.js'
 import type {WorkbookSession} from './session.js'
 
 export type ToolMode = 'core' | 'full'
@@ -244,7 +245,14 @@ export function toolModeFromEnv(
  * Core tools come first and in the declared order, so a host that renders the
  * list in order shows the agent the loop rather than an alphabet soup.
  */
-export function selectTools(session: WorkbookSession, mode: ToolMode): Tool[] {
+export function selectTools(
+    session: WorkbookSession,
+    mode: ToolMode,
+    review = false
+): Tool[] {
+    // Reading and answering a review only means something when writes are
+    // proposals; offered otherwise they would be noise in every listing.
+    const reviewTools = review ? createReviewTools(session) : []
     const available = new Map<string, Tool>()
     for (const t of [...createLifecycleTools(session), ...allEngineTools()]) {
         const id = toolId(t)
@@ -266,11 +274,11 @@ export function selectTools(session: WorkbookSession, mode: ToolMode): Tool[] {
         return t
     })
 
-    if (mode === 'core') return core
+    if (mode === 'core') return [...core, ...reviewTools]
 
     const coreIds = new Set(CORE_IDS)
     const rest = [...available.entries()]
         .filter(([id]) => !coreIds.has(id) && !NEVER_IDS.has(id))
         .map(([, t]) => t)
-    return [...core, ...rest]
+    return [...core, ...reviewTools, ...rest]
 }

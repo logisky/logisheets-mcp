@@ -293,6 +293,53 @@ their namespace they are called `list`, `insert`, `update` and `delete`, and a
 bare `delete` sitting next to `delete_rows` and `delete_block_rows` is a coin
 flip for the model — which is the cost this whole section exists to avoid.
 
+## Review mode: the agent proposes, you decide
+
+Start the server with `--review` (or `LOGISHEETS_MCP_REVIEW=on`) and nothing the
+agent writes is applied. Every tool call that changes the workbook becomes one
+proposed step, signed by the agent and carrying the one sentence it was asked to
+give for it (`intent`, a parameter every write is offered in this mode). The
+agent still reads its own proposal and keeps building on it.
+
+```json
+"args": ["-y", "logisheets-mcp", "--review"]
+```
+
+`save_workbook` then writes a file whose cells are the workbook **as it was**,
+with the proposal riding along beside them. Open it in
+[LogiSheets](https://github.com/logisky/LogiSheets) and it comes up as a review:
+each step with its sentence and the exact cells it touched, to accept, cut back
+at any step, or throw away. One call is one step, however many writes the tool
+made, so a person never has to accept half of one.
+
+Steps are signed with the name your host gives in the MCP handshake, so the
+reviewer sees who proposed them — set `LOGISHEETS_MCP_AUTHOR` to sign them
+otherwise (say, after the job the agent runs for).
+
+The agent cannot accept its own steps, and a proposal will not be exported for
+Excel (`resolve_block_refs`) — Excel would open the old workbook with none of the
+changes and nothing to say so.
+
+### The second round
+
+The reviewer can leave a note on any step they want changed ("the email says 20,
+not 10") and save. Give the file back to the agent: `open_workbook` says how many
+steps are still pending and how many carry a note, and two tools answer them.
+
+- `list_proposed_steps`: each pending step, with its sentence and the reviewer's
+  note.
+- `drop_proposed_step`: takes a step out and replays the steps after it on what
+  is left, keeping their ids and notes, so a step that was sent back is replaced
+  instead of being patched on top. Steps are recorded by position, so a later
+  step that relied on it (rows added after rows it added, writes into a block it
+  created) no longer fits; then nothing changes and the error names that step.
+  `and_later: true` takes the step out with everything after it instead, and
+  hands back their intents and notes to propose again. Only steps an AI proposed
+  can be dropped.
+
+Steps the reviewer already accepted are part of the workbook by then, so the
+agent only ever sees what is still open.
+
 ## The file you get back
 
 `save_workbook` writes a real `.xlsx` and returns an MCP **resource link** — a

@@ -16,6 +16,7 @@
 
 import type {Tool} from 'logisheets-logician'
 import type {OpenResult, SaveResult, WorkbookSession} from './session.js'
+import {readProposedSteps} from './review-tools.js'
 
 /**
  * The active workbook, addressable as an MCP resource.
@@ -49,7 +50,7 @@ export interface OpenWorkbookInput {
 
 function openWorkbook(session: WorkbookSession): Tool<
     OpenWorkbookInput,
-    OpenResult
+    OpenResult & {proposedSteps?: number; reviewerNotes?: number}
 > {
     return {
         namespace: 'workbook',
@@ -94,11 +95,22 @@ function openWorkbook(session: WorkbookSession): Tool<
                     : result.source === 'bytes'
                       ? ' from uploaded bytes'
                       : ''
+            const opened = `Opened ${result.source} workbook${where}: ${
+                result.sheets.length
+            } sheet(s) — ${result.sheets.join(', ')}`
+            // A file back from review: say so up front, or the agent works
+            // on without ever reading what the reviewer asked for.
+            const {steps, notes} = await readProposedSteps(session)
+            if (steps.length === 0) return {data: result, display: opened}
+            const pending = `${steps.length} proposed step(s) are still pending review${
+                notes > 0 ? `, ${notes} with a note from the reviewer` : ''
+            }.`
+            const next = session.review
+                ? ' Read them with list_proposed_steps before changing anything.'
+                : ' Writes are refused until a person accepts or rejects them in LogiSheets; to answer the review instead, run this server in review mode (LOGISHEETS_MCP_REVIEW=1).'
             return {
-                data: result,
-                display: `Opened ${result.source} workbook${where}: ${
-                    result.sheets.length
-                } sheet(s) — ${result.sheets.join(', ')}`,
+                data: {...result, proposedSteps: steps.length, reviewerNotes: notes},
+                display: `${opened}\n${pending}${next}`,
             }
         },
     }
@@ -106,7 +118,10 @@ function openWorkbook(session: WorkbookSession): Tool<
 
 function saveWorkbook(
     session: WorkbookSession
-): Tool<{path?: string; resolve_block_refs?: boolean}, SaveResult> {
+): Tool<
+    {path?: string; resolve_block_refs?: boolean},
+    SaveResult & {proposedSteps?: number}
+> {
     return {
         namespace: 'workbook',
         name: 'save_workbook',
@@ -139,15 +154,29 @@ function saveWorkbook(
             },
         },
         handler: async (input) => {
+            const pending = await session.pendingSteps()
+            // Resolving is for Excel, and Excel cannot open a review: it would
+            // show the workbook as it was, with none of the proposal in it,
+            // and nothing to say so.
+            if (pending > 0 && input.resolve_block_refs === true) {
+                throw new Error(
+                    `the workbook holds ${pending} proposed step(s) that nobody has accepted yet. ` +
+                        'Excel cannot show a review — it would open the workbook as it was, without your changes. ' +
+                        'Save without resolve_block_refs and have the file reviewed in LogiSheets first.'
+                )
+            }
             const result = await session.saveTo(input.path, {
                 resolveBlockRefs: input.resolve_block_refs === true,
             })
             return {
-                data: result,
+                data: pending > 0 ? {...result, proposedSteps: pending} : result,
                 display:
                     `Saved ${result.bytes} bytes to ${result.path}` +
                     (input.resolve_block_refs === true
                         ? ' (block formulas resolved to A1 — Excel can recalculate it)'
+                        : '') +
+                    (pending > 0
+                        ? ` — ${pending} proposed step(s) saved for review. The cells hold the workbook as it was; opening the file in LogiSheets shows your steps to accept or reject.`
                         : ''),
             }
         },

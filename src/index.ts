@@ -25,3 +25,4 @@ export {
     type WorkbookClient,
 } from './session.js'
 export {createLifecycleTools, type OpenWorkbookInput} from './lifecycle.js'
+export {REVIEW_INSTRUCTIONS, reviewModeFromEnv} from './review.js'

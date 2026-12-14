@@ -12,6 +12,7 @@
 import {resolve} from 'node:path'
 import {stat} from 'node:fs/promises'
 import {SpreadsheetRuntime, Workbook} from 'logisheets-runtime'
+import {liveSteps} from './review.js'
 
 /** The async engine client, as logician's tool handlers consume it. */
 export type WorkbookClient = Workbook['client']
@@ -38,6 +39,11 @@ export class WorkbookSession {
     /** Where {@link saveTo} last wrote, so the workbook resource can be named
      *  after the file the human is actually being handed. */
     private lastSaved: string | undefined
+    /**
+     * Whether the agent's writes are proposals on the review branch (see
+     * review.ts). Set by `createServer`.
+     */
+    public review = false
 
     /**
      * Run `fn` after everything already queued on this session, and before
@@ -193,6 +199,14 @@ export class WorkbookSession {
         }
     }
 
+    /**
+     * How many steps are waiting for review: the agent's proposal, plus any
+     * the opened file already carried. 0 when no review is open.
+     */
+    public pendingSteps(): Promise<number> {
+        return liveSteps(this.client)
+    }
+
     /** Release every engine resource this session holds. */
     public close(): void {
         this.runtime.closeAll()
@@ -202,7 +216,7 @@ export class WorkbookSession {
 }
 
 /** Local copy of the engine's error-shape guard (avoids a direct engine dep). */
-function isErrorMessage(v: unknown): v is {msg: string; ty: number} {
+export function isErrorMessage(v: unknown): v is {msg: string; ty: number} {
     return (
         typeof v === 'object' &&
         v !== null &&

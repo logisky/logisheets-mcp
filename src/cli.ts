@@ -9,6 +9,7 @@
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js'
 import {createServer, SERVER_VERSION} from './server.js'
 import {toolModeFromEnv} from './surface.js'
+import {reviewModeFromEnv} from './review.js'
 
 async function main(): Promise<void> {
     const argv = process.argv.slice(2)
@@ -17,8 +18,13 @@ async function main(): Promise<void> {
             [
                 'logisheets-mcp — a real spreadsheet engine as an MCP server (stdio).',
                 '',
+                'Options:',
+                '  --review                         propose every change for review instead of applying it',
+                '',
                 'Environment:',
                 '  LOGISHEETS_MCP_TOOLS=core|full   tool surface (default: core)',
+                '  LOGISHEETS_MCP_REVIEW=on|off     same as --review (default: off)',
+                '  LOGISHEETS_MCP_AUTHOR=<name>     who proposed steps are signed by (default: the host\'s name)',
                 '',
                 'Configure your MCP host to run this command; it speaks MCP on stdio,',
                 'not something you interact with directly in a terminal.',
@@ -32,9 +38,12 @@ async function main(): Promise<void> {
         return
     }
 
-    const {server, session, tools} = createServer()
+    const review = argv.includes('--review') || reviewModeFromEnv()
+    const {server, session, tools} = createServer({review})
     process.stderr.write(
-        `logisheets-mcp ${SERVER_VERSION}: ${tools.size} tools (${toolModeFromEnv()} surface)\n`
+        `logisheets-mcp ${SERVER_VERSION}: ${tools.size} tools (${toolModeFromEnv()} surface${
+            review ? ', review mode' : ''
+        })\n`
     )
 
     const shutdown = (): void => {

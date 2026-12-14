@@ -31,6 +31,16 @@ import {
     WORKBOOK_URI,
     XLSX_MIME,
 } from './lifecycle.js'
+import {
+    makesSteps,
+    REVIEW_INSTRUCTIONS,
+    reviewModeFromEnv,
+    agentAuthor,
+    liveSteps,
+    splitIntent,
+    stepClient,
+    withIntent,
+} from './review.js'
 
 export const SERVER_NAME = 'logisheets'
 
@@ -99,6 +109,12 @@ export interface CreateServerOptions {
     /** Override the tool surface; defaults to `LOGISHEETS_MCP_TOOLS` or `core`. */
     mode?: ToolMode
     /**
+     * Put every write on the review branch instead of the workbook, for a
+     * person to accept in LogiSheets. Defaults to `LOGISHEETS_MCP_REVIEW`,
+     * else off. See review.ts.
+     */
+    review?: boolean
+    /**
      * Where tool progress lines go. Defaults to stderr — on the stdio
      * transport, stdout carries JSON-RPC frames and writing anything else
      * there corrupts the stream.
@@ -114,9 +130,13 @@ export interface CreatedServer {
 }
 
 /** Translate a logician tool into its MCP wire description. */
-function toMcpTool(t: Tool): McpTool {
+function toMcpTool(t: Tool, review: boolean): McpTool {
+    // In review mode a write is a step someone will read, so the model is
+    // asked to say what it is for.
+    const declared =
+        review && makesSteps(t) ? withIntent(t.inputSchema) : t.inputSchema
     // logician declares `required` readonly; the wire type wants it mutable.
-    const {required, ...schema} = t.inputSchema
+    const {required, ...schema} = declared
     return {
         // logician namespaces tools (`build__create_block`) to keep crafts from
         // colliding. MCP hosts already prefix by server, so the namespace would
@@ -147,10 +167,14 @@ function toMcpTool(t: Tool): McpTool {
 export function createServer(opts: CreateServerOptions = {}): CreatedServer {
     const session = opts.session ?? new WorkbookSession()
     const mode = opts.mode ?? toolModeFromEnv()
+    const review = opts.review ?? reviewModeFromEnv()
+    // The lifecycle tools read it off the session: saving a review is a
+    // different promise to the human than saving a finished workbook.
+    session.review = review
     const log = opts.log ?? ((msg: string) => process.stderr.write(`${msg}\n`))
 
     const tools = new Map<string, Tool>()
-    for (const t of selectTools(session, mode)) {
+    for (const t of selectTools(session, mode, review)) {
         const name = mcpName(t)
         if (tools.has(name)) {
             throw new Error(
@@ -164,7 +188,9 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
         {name: SERVER_NAME, version: SERVER_VERSION},
         {
             capabilities: {tools: {}, resources: {}},
-            instructions: INSTRUCTIONS,
+            instructions: review
+                ? `${INSTRUCTIONS}\n\n${REVIEW_INSTRUCTIONS}`
+                : INSTRUCTIONS,
         }
     )
 
@@ -213,7 +239,7 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
     })
 
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
-        tools: [...tools.values()].map(toMcpTool),
+        tools: [...tools.values()].map((t) => toMcpTool(t, review)),
     }))
 
     server.setRequestHandler(
@@ -234,7 +260,13 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
             // wrong parameter name would otherwise surface as whatever
             // TypeError the handler happens to throw, naming neither the tool
             // nor the parameter the agent got wrong.
-            const invalid = validateToolInput(tool, request.params.arguments)
+            // The intent is ours, not the tool's: take it off before the
+            // tool's own schema judges the rest.
+            const steps = review && makesSteps(tool)
+            const {args, intent} = steps
+                ? splitIntent(request.params.arguments)
+                : {args: request.params.arguments ?? {}, intent: undefined}
+            const invalid = validateToolInput(tool, args)
             if (invalid !== undefined) {
                 return {
                     content: [{type: 'text', text: invalid}],
@@ -243,6 +275,10 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
             }
 
             const ctx: ToolContext = {
+                // In review mode, the one place a write is routed onto the
+                // branch — every tool write passes through this client.
+                // Filled in inside the lane, where the step count it starts
+                // from cannot move under it.
                 workbook: session.client,
                 signal: extra.signal,
                 // The MCP host owns approval: it decided to dispatch this call,
@@ -257,9 +293,18 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
                 // across an await, and the host may have several calls in
                 // flight, so without this they interleave and lose. See
                 // WorkbookSession.run.
-                const result = await session.run(() =>
-                    tool.handler(request.params.arguments ?? {}, ctx)
-                )
+                const result = await session.run(async () => {
+                    if (steps) {
+                        ctx.workbook = stepClient(
+                            session.client,
+                            tool,
+                            intent,
+                            await liveSteps(session.client),
+                            agentAuthor(server.getClientVersion())
+                        )
+                    }
+                    return tool.handler(args, ctx)
+                })
                 if (result.canceled === true) {
                     return {
                         content: [{type: 'text', text: 'canceled'}],
