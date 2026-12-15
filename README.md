@@ -340,6 +340,14 @@ steps are still pending and how many carry a note, and two tools answer them.
 Steps the reviewer already accepted are part of the workbook by then, so the
 agent only ever sees what is still open.
 
+A file that holds a review switches review mode on by itself, even on a server
+started without `--review`: such a workbook refuses every direct write until
+someone decides the review, so the agent's work can only be more proposals.
+`open_workbook` says so and includes the pending steps and notes; hosts that
+follow `notifications/tools/list_changed` also get the review tools and the
+`intent` parameter. Opening a workbook without a review goes back to the mode
+the server was started in.
+
 ## The file you get back
 
 `save_workbook` writes a real `.xlsx` and returns an MCP **resource link** — a

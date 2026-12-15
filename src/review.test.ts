@@ -9,7 +9,10 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js'
-import type {CallToolResult} from '@modelcontextprotocol/sdk/types.js'
+import {
+    ToolListChangedNotificationSchema,
+    type CallToolResult,
+} from '@modelcontextprotocol/sdk/types.js'
 import {afterEach, describe, expect, it} from 'vitest'
 import {createServer, INSTRUCTIONS} from './server.js'
 import {agentAuthor, REVIEW_INSTRUCTIONS, reviewModeFromEnv} from './review.js'
@@ -319,10 +322,57 @@ describe('the second round: answering the reviewer', () => {
         )
         expect(text(listed)).toContain('"notes":1')
 
-        // Opened without review mode, the agent is told why it cannot write.
-        const plain = await connect(false)
-        const r = await plain.client.callTool({name: 'open_workbook', arguments: {path}})
-        expect(text(r)).toMatch(/Writes are refused until a person accepts or rejects them/)
+    })
+
+    it('turns review mode on for a file that comes back with a review', async () => {
+        const path = await sentBack()
+        const agent = await connect(false)
+        let changed = 0
+        agent.client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+            changed++
+        })
+        const names = async () =>
+            (await agent.client.listTools()).tools.map((t) => t.name)
+        expect(await names()).not.toContain('list_proposed_steps')
+
+        // The result alone says what changed and carries the notes, for a
+        // host that never refreshes its tool list.
+        const r = await agent.client.callTool({name: 'open_workbook', arguments: {path}})
+        expect(text(r)).toMatch(/REVIEW MODE IS NOW ON/)
+        expect(text(r)).toContain(`REVIEWER'S NOTE: "The email says 20 gizmos, not 10"`)
+        expect(text(r)).toContain('"reviewModeOn":true')
+        await expect.poll(() => changed).toBe(1)
+        const tools = (await agent.client.listTools()).tools
+        expect(tools.map((t) => t.name)).toContain('drop_proposed_step')
+        expect(
+            tools.find((t) => t.name === 'add_block_rows')!.inputSchema.required
+        ).toContain('intent')
+
+        // Its writes are now more proposals, signed, instead of refusals.
+        const added = await agent.client.callTool({
+            name: 'add_block_rows',
+            arguments: {
+                block: 'lines',
+                rows: [{key: 'bolt', values: {qty: 1}}],
+                intent: 'Add the bolt order',
+            },
+        })
+        expect(added.isError, text(added)).toBeFalsy()
+        const last = (await steps(agent.session)).at(-1)!
+        expect(last.meta).toMatchObject({
+            author: 'ai:test-host',
+            description: 'Add the bolt order',
+        })
+
+        // A fresh workbook goes back to the mode the server was started in.
+        await agent.client.callTool({name: 'open_workbook', arguments: {}})
+        expect(await names()).not.toContain('list_proposed_steps')
+        await expect.poll(() => changed).toBe(2)
+        const dropped = await agent.client.callTool({
+            name: 'drop_proposed_step',
+            arguments: {id: 1},
+        })
+        expect(text(dropped)).toMatch(/no review is open/)
     })
 
     it('replaces a step that was sent back, keeping the ones after it', async () => {

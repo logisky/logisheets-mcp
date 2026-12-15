@@ -20,6 +20,7 @@ async function main(): Promise<void> {
                 '',
                 'Options:',
                 '  --review                         propose every change for review instead of applying it',
+                '                                   (a file that already holds a review turns this on by itself)',
                 '',
                 'Environment:',
                 '  LOGISHEETS_MCP_TOOLS=core|full   tool surface (default: core)',

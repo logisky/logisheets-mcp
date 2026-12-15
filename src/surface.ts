@@ -245,14 +245,10 @@ export function toolModeFromEnv(
  * Core tools come first and in the declared order, so a host that renders the
  * list in order shows the agent the loop rather than an alphabet soup.
  */
-export function selectTools(
-    session: WorkbookSession,
-    mode: ToolMode,
-    review = false
-): Tool[] {
-    // Reading and answering a review only means something when writes are
-    // proposals; offered otherwise they would be noise in every listing.
-    const reviewTools = review ? createReviewTools(session) : []
+export function selectTools(session: WorkbookSession, mode: ToolMode): Tool[] {
+    // Always selected; the server lists them only while review mode is on
+    // (see WorkbookSession.review), since that can start mid-session.
+    const reviewTools = createReviewTools(session)
     const available = new Map<string, Tool>()
     for (const t of [...createLifecycleTools(session), ...allEngineTools()]) {
         const id = toolId(t)

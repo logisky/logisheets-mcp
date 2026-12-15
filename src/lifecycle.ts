@@ -16,7 +16,7 @@
 
 import type {Tool} from 'logisheets-logician'
 import type {OpenResult, SaveResult, WorkbookSession} from './session.js'
-import {readProposedSteps} from './review-tools.js'
+import {proposedStepsText, readProposedSteps} from './review-tools.js'
 
 /**
  * The active workbook, addressable as an MCP resource.
@@ -100,14 +100,19 @@ function openWorkbook(session: WorkbookSession): Tool<
             } sheet(s) — ${result.sheets.join(', ')}`
             // A file back from review: say so up front, or the agent works
             // on without ever reading what the reviewer asked for.
-            const {steps, notes} = await readProposedSteps(session)
+            const review = await readProposedSteps(session)
+            const {steps, notes} = review
             if (steps.length === 0) return {data: result, display: opened}
             const pending = `${steps.length} proposed step(s) are still pending review${
                 notes > 0 ? `, ${notes} with a note from the reviewer` : ''
             }.`
-            const next = session.review
-                ? ' Read them with list_proposed_steps before changing anything.'
-                : ' Writes are refused until a person accepts or rejects them in LogiSheets; to answer the review instead, run this server in review mode (LOGISHEETS_MCP_REVIEW=1).'
+            // Turned on by this file: say what changed, and hand over the
+            // steps and notes right here — a host that does not refresh its
+            // tool list after the switch never shows the agent the review
+            // tools, and the server's instructions were sent long ago.
+            const next = result.reviewModeOn
+                ? `\n\nREVIEW MODE IS NOW ON for this workbook: it holds a review nobody has decided yet, so nothing can be written to it directly. Every change you make from here is added to the review as one more proposed step for the person to accept or reject. Give each write an \`intent\` — one sentence, in the user's language, saying what it is for.\n\n${proposedStepsText(review)}\n\nAnswer the notes: replace a step that was sent back (drop_proposed_step, then propose it again) or add a follow-up step. You cannot accept steps; save_workbook keeps the review in the file.`
+                : ' Read them with list_proposed_steps before changing anything.'
             return {
                 data: {...result, proposedSteps: steps.length, reviewerNotes: notes},
                 display: `${opened}\n${pending}${next}`,

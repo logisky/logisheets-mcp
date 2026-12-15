@@ -24,6 +24,9 @@ export interface OpenResult {
     path?: string
     /** Sheet names in order. */
     sheets: string[]
+    /** Set when opening this file turned review mode on: it holds a review,
+     *  and the server was not started in review mode. */
+    reviewModeOn?: boolean
 }
 
 export interface SaveResult {
@@ -40,10 +43,21 @@ export class WorkbookSession {
      *  after the file the human is actually being handed. */
     private lastSaved: string | undefined
     /**
-     * Whether the agent's writes are proposals on the review branch (see
-     * review.ts). Set by `createServer`.
+     * Review mode as the server was started: `--review` /
+     * LOGISHEETS_MCP_REVIEW. Set by `createServer`.
+     */
+    public reviewRequested = false
+    /**
+     * Whether the agent's writes are proposals on the review branch now (see
+     * review.ts): when asked for at startup, and whenever the open workbook
+     * came with a review of its own — such a file refuses every direct write
+     * until someone decides it, so the agent's work can only be more
+     * proposals. Follows each {@link open}.
      */
     public review = false
+    /** Called when {@link review} changes, so the server can tell the host
+     *  its tool list changed. */
+    public onReviewChange: ((on: boolean) => void) | undefined
 
     /**
      * Run `fn` after everything already queued on this session, and before
@@ -153,7 +167,17 @@ export class WorkbookSession {
             this.runtime.close(previous)
         }
 
-        return {source, path: next.path, sheets: await this.sheetNames()}
+        const pending = await liveSteps(next.client)
+        const review = this.reviewRequested || pending > 0
+        const switched = review !== this.review
+        this.review = review
+        if (switched) this.onReviewChange?.(review)
+        return {
+            source,
+            path: next.path,
+            sheets: await this.sheetNames(),
+            ...(switched && review ? {reviewModeOn: true} : {}),
+        }
     }
 
     /** Sheet names of the active workbook, in order. */

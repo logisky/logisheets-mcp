@@ -125,7 +125,8 @@ export interface CreateServerOptions {
 export interface CreatedServer {
     server: Server
     session: WorkbookSession
-    /** The tools exposed, by MCP name. */
+    /** Every tool the server can expose, by MCP name. The review tools
+     *  among them are listed only while review mode is on. */
     tools: Map<string, Tool>
 }
 
@@ -169,12 +170,15 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
     const mode = opts.mode ?? toolModeFromEnv()
     const review = opts.review ?? reviewModeFromEnv()
     // The lifecycle tools read it off the session: saving a review is a
-    // different promise to the human than saving a finished workbook.
+    // different promise to the human than saving a finished workbook. It can
+    // also come on later, when an opened file holds a review (see
+    // WorkbookSession.review), so everything below reads it from there.
+    session.reviewRequested = review
     session.review = review
     const log = opts.log ?? ((msg: string) => process.stderr.write(`${msg}\n`))
 
     const tools = new Map<string, Tool>()
-    for (const t of selectTools(session, mode, review)) {
+    for (const t of selectTools(session, mode)) {
         const name = mcpName(t)
         if (tools.has(name)) {
             throw new Error(
@@ -187,7 +191,9 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
     const server = new Server(
         {name: SERVER_NAME, version: SERVER_VERSION},
         {
-            capabilities: {tools: {}, resources: {}},
+            // The list changes when review mode comes on with an opened file:
+            // writes gain `intent`, and the review tools appear.
+            capabilities: {tools: {listChanged: true}, resources: {}},
             instructions: review
                 ? `${INSTRUCTIONS}\n\n${REVIEW_INSTRUCTIONS}`
                 : INSTRUCTIONS,
@@ -198,6 +204,12 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
     // human: `save_workbook` returns a link, and a host that wants the bytes
     // reads them here — outside the model's context, so a 200 KB workbook costs
     // the conversation nothing.
+    session.onReviewChange = () => {
+        // A host that does not follow list changes still learns of the switch
+        // from open_workbook's result; this is for the ones that do.
+        void server.sendToolListChanged().catch(() => undefined)
+    }
+
     server.setRequestHandler(ListResourcesRequestSchema, async () => {
         if (!session.isOpen) return {resources: []}
         return {
@@ -239,7 +251,9 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
     })
 
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
-        tools: [...tools.values()].map((t) => toMcpTool(t, review)),
+        tools: [...tools.values()]
+            .filter((t) => session.review || t.namespace !== 'review')
+            .map((t) => toMcpTool(t, session.review)),
     }))
 
     server.setRequestHandler(
@@ -262,7 +276,18 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
             // nor the parameter the agent got wrong.
             // The intent is ours, not the tool's: take it off before the
             // tool's own schema judges the rest.
-            const steps = review && makesSteps(tool)
+            if (tool.namespace === 'review' && !session.review) {
+                return {
+                    content: [
+                        {
+                            type: 'text',
+                            text: `${request.params.name}: no review is open — the workbook holds no proposed steps.`,
+                        },
+                    ],
+                    isError: true,
+                }
+            }
+            const steps = session.review && makesSteps(tool)
             const {args, intent} = steps
                 ? splitIntent(request.params.arguments)
                 : {args: request.params.arguments ?? {}, intent: undefined}
