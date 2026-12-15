@@ -196,7 +196,7 @@ export const REVIEW_INSTRUCTIONS = [
     '',
     'Make each call one decision the reviewer can take or leave. Steps are accepted in order, and a person can keep the first five and drop the rest, so put the change they are most likely to want first.',
     '',
-    'A file that comes back from review holds what is still pending, with the reviewer\'s notes. `open_workbook` says so; read them with `list_proposed_steps`, and answer each note — replace a step that was sent back (`drop_proposed_step`, then propose it again) or add a follow-up. Anything the reviewer accepted is already part of the workbook.',
+    'A file that comes back from review holds what is still pending, with the reviewer\'s notes. `open_workbook` says so; read them with `list_proposed_steps`, and answer each note — redo a step that was sent back (`withdraw_proposed_steps` takes it back with the steps after it; propose again) or add a follow-up. Anything the reviewer accepted is already part of the workbook.',
     '',
     '`save_workbook` writes the proposal into the file: the cells stay as they were, and LogiSheets reopens the file as a review. You cannot accept your own steps, and the file is not for Excel until someone has.',
 ].join('\n')

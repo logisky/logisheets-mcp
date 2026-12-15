@@ -299,7 +299,7 @@ describe('the second round: answering the reviewer', () => {
             (await (await connect(true)).client.listTools()).tools.map((t) => [t.name, t])
         )
         // Neither is a proposal of its own, so neither asks for an intent.
-        for (const name of ['list_proposed_steps', 'drop_proposed_step']) {
+        for (const name of ['list_proposed_steps', 'withdraw_proposed_steps']) {
             expect(on.get(name)!.inputSchema.properties ?? {}).not.toHaveProperty(
                 'intent'
             )
@@ -343,7 +343,7 @@ describe('the second round: answering the reviewer', () => {
         expect(text(r)).toContain('"reviewModeOn":true')
         await expect.poll(() => changed).toBe(1)
         const tools = (await agent.client.listTools()).tools
-        expect(tools.map((t) => t.name)).toContain('drop_proposed_step')
+        expect(tools.map((t) => t.name)).toContain('withdraw_proposed_steps')
         expect(
             tools.find((t) => t.name === 'add_block_rows')!.inputSchema.required
         ).toContain('intent')
@@ -368,43 +368,39 @@ describe('the second round: answering the reviewer', () => {
         await agent.client.callTool({name: 'open_workbook', arguments: {}})
         expect(await names()).not.toContain('list_proposed_steps')
         await expect.poll(() => changed).toBe(2)
-        const dropped = await agent.client.callTool({
-            name: 'drop_proposed_step',
-            arguments: {id: 1},
+        const withdrawn = await agent.client.callTool({
+            name: 'withdraw_proposed_steps',
+            arguments: {from: 1},
         })
-        expect(text(dropped)).toMatch(/no review is open/)
+        expect(text(withdrawn)).toMatch(/no review is open/)
     })
 
-    it('replaces a step that was sent back, keeping the ones after it', async () => {
+    it('redoes a step that was sent back, taking back the ones after it', async () => {
         const path = await sentBack()
         const agent = await connect(true)
         await agent.client.callTool({name: 'open_workbook', arguments: {path}})
-        const [, gizmo, widget] = await steps(agent.session)
+        const [block, gizmo] = await steps(agent.session)
 
-        const dropped = await agent.client.callTool({
-            name: 'drop_proposed_step',
-            arguments: {id: gizmo!.id},
+        const r = await agent.client.callTool({
+            name: 'withdraw_proposed_steps',
+            arguments: {from: gizmo!.id},
         })
-        expect(dropped.isError, text(dropped)).toBeFalsy()
-        expect(text(dropped)).toMatch(/Dropped step 2/)
-        const after = await steps(agent.session)
-        expect(after.map((s) => s.id)).toEqual([after[0]!.id, widget!.id])
-        const rows = text(
-            await agent.client.callTool({
-                name: 'describe_block',
-                arguments: {block: 'lines'},
-            })
+        expect(r.isError, text(r)).toBeFalsy()
+        // Never a pick from the middle: the later step goes too, and comes
+        // back with its intent — and the note — to propose again.
+        expect(text(r)).toMatch(
+            /Withdrew 2 step\(s\): .*"Add the gizmo order".*"Correct the widget count"/
         )
-        expect(rows).not.toContain('gizmo')
-        // The later step is still there, on what is left.
+        expect(text(r)).toContain('The email says 20 gizmos, not 10')
+        expect((await steps(agent.session)).map((s) => s.id)).toEqual([block!.id])
         expect(
             text(
                 await agent.client.callTool({
-                    name: 'eval_formula',
-                    arguments: {expr: 'BLOCKREF("lines", "widget", "qty")'},
+                    name: 'describe_block',
+                    arguments: {block: 'lines'},
                 })
             )
-        ).toMatch(/\b5\b/)
+        ).not.toContain('gizmo')
 
         await agent.client.callTool({
             name: 'add_block_rows',
@@ -419,21 +415,13 @@ describe('the second round: answering the reviewer', () => {
         expect(last.feedback ?? undefined).toBeUndefined()
     })
 
-    it('will not drop a step another depends on, nor a person’s own step', async () => {
+    it('takes back only an AI’s steps, and from the first closes the review', async () => {
         const path = await sentBack()
         const agent = await connect(true)
         await agent.client.callTool({name: 'open_workbook', arguments: {path}})
         const before = (await steps(agent.session)).map((s) => s.id)
 
-        const r = await agent.client.callTool({
-            name: 'drop_proposed_step',
-            arguments: {id: before[0]},
-        })
-        expect(r.isError).toBe(true)
-        expect(text(r)).toMatch(new RegExp(`step ${before[1]} depends on step ${before[0]}`))
-        expect((await steps(agent.session)).map((s) => s.id)).toEqual(before)
-
-        // The reviewer typed something in themselves.
+        // The reviewer typed something in themselves, after the proposal.
         await agent.session.client.handleTransaction({
             transaction: {
                 payloads: [
@@ -447,55 +435,28 @@ describe('the second round: answering the reviewer', () => {
                 meta: {author: 'jeremy'},
             },
         })
-        const mine = (await steps(agent.session)).at(-1)!.id
         const refused = await agent.client.callTool({
-            name: 'drop_proposed_step',
-            arguments: {id: mine},
+            name: 'withdraw_proposed_steps',
+            arguments: {from: before[1]},
         })
         expect(refused.isError).toBe(true)
         expect(text(refused)).toMatch(/made by jeremy, not proposed by an AI/)
+        expect(await steps(agent.session)).toHaveLength(4)
 
         const unknown = await agent.client.callTool({
-            name: 'drop_proposed_step',
-            arguments: {id: 9999},
+            name: 'withdraw_proposed_steps',
+            arguments: {from: 9999},
         })
         expect(text(unknown)).toMatch(/no proposed step has id 9999/)
-    })
 
-    it('takes a step out with the ones after it when they rely on it', async () => {
-        const path = await sentBack()
-        const agent = await connect(true)
-        await agent.client.callTool({name: 'open_workbook', arguments: {path}})
-        await agent.client.callTool({
-            name: 'add_block_rows',
-            arguments: {
-                block: 'lines',
-                rows: [{key: 'sprocket', values: {qty: 4}}],
-                intent: 'Add the sprocket order',
-            },
+        // Without the person's step, taking back from the first step is
+        // taking back the whole proposal.
+        await agent.session.client.rollbackTempStatus({keep: 3})
+        const all = await agent.client.callTool({
+            name: 'withdraw_proposed_steps',
+            arguments: {from: before[0]},
         })
-        const ids = (await steps(agent.session)).map((s) => s.id)
-
-        // Sprocket went in after gizmo, by position: without gizmo it does
-        // not fit, and the agent is told what to do instead.
-        const alone = await agent.client.callTool({
-            name: 'drop_proposed_step',
-            arguments: {id: ids[1]},
-        })
-        expect(alone.isError).toBe(true)
-        expect(text(alone)).toMatch(/and_later: true/)
-        expect((await steps(agent.session)).map((s) => s.id)).toEqual(ids)
-
-        const cut = await agent.client.callTool({
-            name: 'drop_proposed_step',
-            arguments: {id: ids[1], and_later: true},
-        })
-        expect(cut.isError, text(cut)).toBeFalsy()
-        expect(text(cut)).toMatch(
-            /Dropped steps 2–4: .*"Add the gizmo order".*"Correct the widget count".*"Add the sprocket order"/
-        )
-        // What was dropped comes back with its note, to answer when redoing.
-        expect(text(cut)).toContain('The email says 20 gizmos, not 10')
-        expect((await steps(agent.session)).map((s) => s.id)).toEqual([ids[0]])
+        expect(all.isError, text(all)).toBeFalsy()
+        expect(await agent.session.client.isInTempMode()).toBe(false)
     })
 })

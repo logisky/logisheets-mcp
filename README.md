@@ -328,14 +328,11 @@ steps are still pending and how many carry a note, and two tools answer them.
 
 - `list_proposed_steps`: each pending step, with its sentence and the reviewer's
   note.
-- `drop_proposed_step`: takes a step out and replays the steps after it on what
-  is left, keeping their ids and notes, so a step that was sent back is replaced
-  instead of being patched on top. Steps are recorded by position, so a later
-  step that relied on it (rows added after rows it added, writes into a block it
-  created) no longer fits; then nothing changes and the error names that step.
-  `and_later: true` takes the step out with everything after it instead, and
-  hands back their intents and notes to propose again. Only steps an AI proposed
-  can be dropped.
+- `withdraw_proposed_steps`: takes back a step and every step after it, and
+  hands back their intents and notes to propose again, so a step that was sent
+  back is redone instead of being patched on top. It is the same cut the
+  reviewer makes: a review is decided as a prefix, never a pick, because a later
+  step may build on an earlier one. Only steps an AI proposed can be withdrawn.
 
 Steps the reviewer already accepted are part of the workbook by then, so the
 agent only ever sees what is still open.

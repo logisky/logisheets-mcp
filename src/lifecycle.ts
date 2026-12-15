@@ -111,7 +111,7 @@ function openWorkbook(session: WorkbookSession): Tool<
             // tool list after the switch never shows the agent the review
             // tools, and the server's instructions were sent long ago.
             const next = result.reviewModeOn
-                ? `\n\nREVIEW MODE IS NOW ON for this workbook: it holds a review nobody has decided yet, so nothing can be written to it directly. Every change you make from here is added to the review as one more proposed step for the person to accept or reject. Give each write an \`intent\` — one sentence, in the user's language, saying what it is for.\n\n${proposedStepsText(review)}\n\nAnswer the notes: replace a step that was sent back (drop_proposed_step, then propose it again) or add a follow-up step. You cannot accept steps; save_workbook keeps the review in the file.`
+                ? `\n\nREVIEW MODE IS NOW ON for this workbook: it holds a review nobody has decided yet, so nothing can be written to it directly. Every change you make from here is added to the review as one more proposed step for the person to accept or reject. Give each write an \`intent\` — one sentence, in the user's language, saying what it is for.\n\n${proposedStepsText(review)}\n\nAnswer the notes: redo a step that was sent back (withdraw_proposed_steps, then propose again) or add a follow-up step. You cannot accept steps; save_workbook keeps the review in the file.`
                 : ' Read them with list_proposed_steps before changing anything.'
             return {
                 data: {...result, proposedSteps: steps.length, reviewerNotes: notes},

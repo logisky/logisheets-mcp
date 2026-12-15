@@ -7,9 +7,9 @@
  * notes included. These two tools are how the agent answers:
  *
  *   - `list_proposed_steps` shows each pending step with the reviewer's note.
- *   - `drop_proposed_step` takes a step out and replays the later ones on what
- *     is left (a rebase), so a step the reviewer sent back can be replaced
- *     rather than patched on top of.
+ *   - `withdraw_proposed_steps` takes back a step and the ones after it, so a
+ *     step the reviewer sent back can be redone rather than patched on top
+ *     of. Like the reviewer's own decision, it is a cut, never a pick.
  *
  * Nothing here accepts a step. That stays the person's.
  */
@@ -19,7 +19,7 @@ import {isErrorMessage, type WorkbookSession} from './session.js'
 
 /** One pending step, as the agent reads it. */
 export interface ProposedStep {
-    /** What `drop_proposed_step` takes. Stable while steps around it move. */
+    /** What `withdraw_proposed_steps` takes. Stable while steps around it move. */
     id: number
     /** 1-based place in the review; steps are accepted in this order. */
     position: number
@@ -129,7 +129,7 @@ export function proposedStepsText({steps, notes}: ProposedSteps): string {
 }
 
 const ANSWERING_NOTES = [
-    'To answer a note: if the step is wrong, take it out with `drop_proposed_step` and propose the change again, with an `intent` that says what you changed in response. If it only needs adding to, leave it and propose a follow-up step. A step with no note is not a verdict — the reviewer may not have got to it yet.',
+    'To answer a note: if the step is wrong, take it back with `withdraw_proposed_steps` (which also takes back the steps after it) and propose again, with an `intent` that says what you changed in response. If it only needs adding to, leave it and propose a follow-up step. A step with no note is not a verdict — the reviewer may not have got to it yet.',
 ].join('\n')
 
 function listProposedSteps(
@@ -155,83 +155,76 @@ function listProposedSteps(
     }
 }
 
-export interface DropResult extends ProposedSteps {
-    /** The steps taken out, oldest first: with `and_later`, the ones to
-     *  propose again. */
-    dropped: ProposedStep[]
+export interface WithdrawResult extends ProposedSteps {
+    /** The steps taken back, oldest first, to propose again as needed. */
+    withdrawn: ProposedStep[]
 }
 
-function dropProposedStep(
+/**
+ * Take back proposed steps from step `from` on. A review is decided as a
+ * prefix — the person keeps the steps up to some point, never a pick of
+ * them, because a later step may build on an earlier one — so taking back is
+ * the same cut, made by the proposer: by id, through `resumeFrom` (on a
+ * pending step it keeps the branch up to that step), or a discard when it is
+ * the first.
+ */
+function withdrawProposedSteps(
     session: WorkbookSession
-): Tool<{id: number; and_later?: boolean}, DropResult> {
+): Tool<{from: number}, WithdrawResult> {
     return {
         namespace: 'review',
-        name: 'drop_proposed_step',
+        name: 'withdraw_proposed_steps',
         description: [
-            'Take a proposed step out of the review, by the `id` that `list_proposed_steps` gives. Use it to replace a step the reviewer sent back: drop it, then propose the change again. Only steps an AI proposed can be dropped; a person\'s own steps are theirs.',
+            'Take back the proposed step `from` (its id from `list_proposed_steps`) and every step after it. Use it to redo a step the reviewer sent back: withdraw it, then propose it again, along with the later steps you still want.',
             '',
-            'By default only that step goes: the steps after it are replayed on what is left, keeping their ids and notes, as if it had never been proposed. Steps are recorded by position, so a later step that relied on it — rows added after rows it added, writes into a block it created — no longer fits; then nothing changes and the error names that step.',
+            'It always takes the steps after it too. Steps are decided in order — the reviewer keeps everything up to some point — and a later step may build on an earlier one, so a step is never taken out of the middle. The result lists what was withdrawn, with intents and notes, so you can propose them again.',
             '',
-            'With `and_later: true`, the step and every step after it are taken out instead. That always works; the result lists what was dropped, intents and notes included, so you can propose the later ones again after the replacement.',
+            'Only steps an AI proposed can be withdrawn; a person\'s own steps are theirs.',
         ].join('\n'),
         mutates: true,
         confirmation: 'never',
         inputSchema: {
             properties: {
-                id: {
+                from: {
                     type: 'integer',
                     description:
-                        'The step\'s id, from list_proposed_steps (not its position).',
-                },
-                and_later: {
-                    type: 'boolean',
-                    default: false,
-                    description:
-                        'Also take out every step after it, instead of replaying them.',
+                        'Id of the first step to take back, from list_proposed_steps (not its position).',
                 },
             },
-            required: ['id'],
+            required: ['from'],
         },
-        handler: async ({id, and_later: andLater = false}) => {
+        handler: async ({from}) => {
             const {steps} = await readProposedSteps(session)
-            const at = steps.findIndex((s) => s.id === id)
+            const at = steps.findIndex((s) => s.id === from)
             if (at < 0) {
                 throw new Error(
-                    `no proposed step has id ${id}. ` +
+                    `no proposed step has id ${from}. ` +
                         (steps.length > 0
                             ? `The pending ids are ${steps.map((s) => s.id).join(', ')}.`
                             : 'Nothing is under review.')
                 )
             }
-            const dropped = andLater ? steps.slice(at) : [steps[at]!]
-            const theirs = dropped.find((s) => !isAiAuthor(s.author))
+            const withdrawn = steps.slice(at)
+            const theirs = withdrawn.find((s) => !isAiAuthor(s.author))
             if (theirs !== undefined) {
                 throw new Error(
-                    `step ${theirs.id} was made by ${theirs.author ?? 'the person reviewing'}, not proposed by an AI; it is theirs to keep or drop.` +
-                        (theirs.id !== id
-                            ? ' Drop your steps one at a time instead.'
-                            : '')
+                    `step ${theirs.id} was made by ${theirs.author ?? 'the person reviewing'}, not proposed by an AI, and taking back from step ${from} would take it too; it is theirs to keep or drop. Propose a follow-up step instead.`
                 )
             }
-            const res = andLater
-                ? await session.client.rollbackTempStatus({keep: at})
-                : await session.client.dropTempStep({id})
-            if (isErrorMessage(res)) {
-                throw new Error(
-                    `${res.msg}. To take it out together with every step after it, call drop_proposed_step with and_later: true and propose those again.`
-                )
-            }
+            const res =
+                at === 0
+                    ? await session.client.cleanupTempStatus()
+                    : await session.client.resumeFrom({step: steps[at - 1]!.id})
+            if (isErrorMessage(res)) throw new Error(res.msg)
             const after = await readProposedSteps(session)
             const what =
-                dropped.length === 1
-                    ? `Dropped step ${at + 1} (id ${id}).`
-                    : `Dropped steps ${at + 1}–${at + dropped.length}: ` +
-                      dropped
-                          .map((s) => `[id ${s.id}]${s.intent ? ` "${s.intent}"` : ''}`)
-                          .join(', ') +
-                      '. Propose again the ones still wanted.'
+                `Withdrew ${withdrawn.length} step(s): ` +
+                withdrawn
+                    .map((s) => `[id ${s.id}]${s.intent ? ` "${s.intent}"` : ''}`)
+                    .join(', ') +
+                '. Propose again the ones still wanted.'
             return {
-                data: {...after, dropped},
+                data: {...after, withdrawn},
                 display: `${what}\n${proposedStepsText(after)}`,
             }
         },
@@ -242,6 +235,6 @@ function dropProposedStep(
 export function createReviewTools(session: WorkbookSession): Tool[] {
     return [
         listProposedSteps(session) as Tool,
-        dropProposedStep(session) as Tool,
+        withdrawProposedSteps(session) as Tool,
     ]
 }
