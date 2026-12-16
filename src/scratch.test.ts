@@ -63,7 +63,7 @@ describe('scratch workbooks', () => {
         await b.close()
     }, 60_000)
 
-    it('saves next to the workbook, reopens from bytes, and refuses paths that leave the folder', async () => {
+    it('saves next to the workbook, reopens from bytes or the path, and refuses paths that leave the folder', async () => {
         const dir = await mkdtemp(join(tmpdir(), 'scratch-'))
         try {
             const p = await pool(1, dir)
@@ -82,6 +82,15 @@ describe('scratch workbooks', () => {
             const b = await p.open(new Uint8Array(bytes))
             expect(await value(b.workbook, 1, 0)).toEqual({type: 'number', value: 8})
             await b.close()
+
+            // ...and by the path it was saved to, under the same rules.
+            const c = await p.openFile('trials/t001.xlsx')
+            expect(await value(c.workbook, 1, 0)).toEqual({type: 'number', value: 8})
+            await c.close()
+            await expect(p.openFile('trials/none.xlsx')).rejects.toThrow(/no "trials\/none.xlsx"/)
+            for (const bad of ['../x.xlsx', '/tmp/x.xlsx', 'trials/x.csv']) {
+                await expect(p.openFile(bad)).rejects.toThrow()
+            }
         } finally {
             await rm(dir, {recursive: true, force: true})
         }

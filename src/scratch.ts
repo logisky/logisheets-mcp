@@ -17,7 +17,7 @@
 import {Worker} from 'node:worker_threads'
 import {createRequire} from 'node:module'
 import {pathToFileURL} from 'node:url'
-import {mkdir, writeFile} from 'node:fs/promises'
+import {mkdir, readFile, writeFile} from 'node:fs/promises'
 import {dirname, isAbsolute, resolve, sep} from 'node:path'
 import type {
     ScratchWorkbook,
@@ -90,6 +90,18 @@ export class ScratchPool implements ScratchWorkbooks {
     /** Engines in use. */
     get size(): number {
         return this.running
+    }
+
+    /** Open a workbook an earlier `save` wrote, by the same relative path. */
+    async openFile(relPath: string): Promise<ScratchWorkbook> {
+        const path = this.target(relPath)
+        let data: Uint8Array
+        try {
+            data = await readFile(path)
+        } catch {
+            throw new Error(`there is no "${relPath}" in the workbook's folder`)
+        }
+        return this.open(data)
     }
 
     async open(from?: Uint8Array): Promise<ScratchWorkbook> {
@@ -202,7 +214,7 @@ export class ScratchPool implements ScratchWorkbooks {
             !relPath.toLowerCase().endsWith('.xlsx')
         ) {
             throw new Error(
-                `a scratch workbook is saved to a relative .xlsx path inside the workbook's folder, like "trials/t017.xlsx"; got "${relPath}"`
+                `a scratch workbook is saved to and opened from a relative .xlsx path inside the workbook's folder, like "trials/t017.xlsx"; got "${relPath}"`
             )
         }
         const folder = resolve(this.opts.folder())
