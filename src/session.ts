@@ -251,10 +251,11 @@ export class WorkbookSession {
             )
         }
         const absolute = resolve(target)
+        const resolveBlockRefs = opts.resolveBlockRefs ?? false
         await this.workbook.saveAs(
             absolute,
-            this.appData(),
-            opts.resolveBlockRefs ?? false
+            this.appData(resolveBlockRefs),
+            resolveBlockRefs
         )
         this.lastSaved = absolute
         // Size from disk rather than a second `save()` — serializing a whole
@@ -264,7 +265,7 @@ export class WorkbookSession {
 
     /** Serialize the workbook to base64 `.xlsx` for transports with no shared disk. */
     public exportBase64(resolveBlockRefs = false): {base64: string; bytes: number} {
-        const data = this.workbook.save(this.appData(), resolveBlockRefs)
+        const data = this.workbook.save(this.appData(resolveBlockRefs), resolveBlockRefs)
         return {
             base64: Buffer.from(data).toString('base64'),
             bytes: data.length,
@@ -284,8 +285,14 @@ export class WorkbookSession {
      * came with, with the current craft states. In the shape LogiSheets
      * writes and reads (src/core/app-data.ts in LogiSheets): an envelope
      * `{version, blockManager, craftInteractions, craftStates}`.
+     *
+     * `forExcel` is the Excel save (`resolve_block_refs`): a one-way export
+     * for another spreadsheet, so it carries no host data. That is a choice
+     * about what the file is for, not a compatibility need — Excel ignores
+     * LogiSheets' own part, which the engine writes either way.
      */
-    public appData(): string {
+    public appData(forExcel = false): string {
+        if (forExcel) return ''
         const {envelope, raw} = this.hostData
         if (this.craftStates.size === 0 && envelope === undefined) {
             // Nothing of ours to add: hand back what came in, unread.

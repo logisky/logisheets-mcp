@@ -23,7 +23,8 @@ afterEach(async () => {
 /** Write a file with `appData`, open it in a session, save it, read it back. */
 async function roundTrip(
     appData: string,
-    edit?: (s: WorkbookSession) => void
+    edit?: (s: WorkbookSession) => void,
+    resolveBlockRefs = false
 ): Promise<Array<{name: string; data: string}>> {
     const dir = await mkdtemp(join(tmpdir(), 'logisheets-mcp-appdata-'))
     dirs.push(dir)
@@ -37,7 +38,7 @@ async function roundTrip(
         await session.run(() => session.open({path: input}))
         edit?.(session)
         const output = join(dir, 'out.xlsx')
-        await session.run(() => session.saveTo(output))
+        await session.run(() => session.saveTo(output, {resolveBlockRefs}))
         const back = runtime.loadWorkbookFromBytes(await readFile(output), 'out.xlsx')
         const entries = (await back.client.getAppData()) as Array<{name: string; data: string}>
         runtime.close(back)
@@ -75,6 +76,14 @@ describe('host AppData through MCP', () => {
     it('leaves an entry it cannot read alone', async () => {
         const [entry] = await roundTrip('not json at all')
         expect(entry!.data).toBe('not json at all')
+    })
+
+    it('leaves host data out of the Excel save', async () => {
+        // resolve_block_refs makes a one-way export for another spreadsheet;
+        // what LogiSheets keeps for itself does not go with it.
+        const env = {version: 1, blockManager: '{"a":1}', craftStates: {a: '1'}}
+        const [entry] = await roundTrip(JSON.stringify(env), undefined, true)
+        expect(entry?.data ?? '').toBe('')
     })
 
     it('writes nothing of its own into a file that had nothing', async () => {

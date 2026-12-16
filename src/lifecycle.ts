@@ -154,7 +154,7 @@ function saveWorkbook(
                     type: 'boolean',
                     default: false,
                     description:
-                        'Rewrite BLOCKREF/BLOCKREFS as ordinary A1 references. Set this when the human will open the file in Excel; Excel has no BLOCKREF function and would show #NAME? on recalculation. One-way: a resolved file is an export, not a round trip.',
+                        'Rewrite BLOCKREF/BLOCKREFS as ordinary A1 references. Set this when the human will open the file in Excel; Excel has no BLOCKREF function and would show #NAME? on recalculation. One-way: a resolved file is an export, not a round trip, so it also leaves out what LogiSheets keeps for itself (craft state, block colours).',
                 },
             },
         },
