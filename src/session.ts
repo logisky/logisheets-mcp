@@ -10,7 +10,7 @@
  */
 
 import {resolve} from 'node:path'
-import {stat} from 'node:fs/promises'
+import {readFile, stat} from 'node:fs/promises'
 import {SpreadsheetRuntime, Workbook} from 'logisheets-runtime'
 import {liveSteps} from './review.js'
 
@@ -58,6 +58,13 @@ export class WorkbookSession {
     /** Called when {@link review} changes, so the server can tell the host
      *  its tool list changed. */
     public onReviewChange: ((on: boolean) => void) | undefined
+    /**
+     * Called when {@link open} replaced the workbook, with the bytes it
+     * started from (`undefined` for a new, empty one). Follow mode logs it as
+     * the point a follower starts over from. Not called when the open handed
+     * back the workbook already active — nothing started over.
+     */
+    public onOpen: ((base: Uint8Array | undefined) => Promise<void>) | undefined
 
     /**
      * Run `fn` after everything already queued on this session, and before
@@ -139,9 +146,16 @@ export class WorkbookSession {
 
         let next: Workbook
         let source: OpenResult['source']
+        let base: Uint8Array | undefined
         if (opts.path !== undefined) {
             next = await this.runtime.loadWorkbook(opts.path)
             source = 'file'
+            // Read again rather than trust the engine to hand the bytes back:
+            // a follower must start from exactly what was loaded. Only when
+            // someone is listening — it costs a second read of the file.
+            if (this.onOpen !== undefined) {
+                base = await readFile(resolve(opts.path))
+            }
         } else if (opts.xlsxBase64 !== undefined) {
             const bytes = Buffer.from(opts.xlsxBase64, 'base64')
             if (bytes.length === 0) {
@@ -152,6 +166,7 @@ export class WorkbookSession {
                 opts.name ?? 'workbook.xlsx'
             )
             source = 'bytes'
+            base = bytes
         } else {
             next = this.runtime.createWorkbook()
             source = 'new'
@@ -172,6 +187,7 @@ export class WorkbookSession {
         const switched = review !== this.review
         this.review = review
         if (switched) this.onReviewChange?.(review)
+        if (previous !== next) await this.onOpen?.(base)
         return {
             source,
             path: next.path,

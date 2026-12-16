@@ -10,6 +10,8 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js'
 import {createServer, SERVER_VERSION} from './server.js'
 import {toolModeFromEnv} from './surface.js'
 import {reviewModeFromEnv} from './review.js'
+import {defaultFollowDir, followDirFromEnv} from './follow.js'
+import {craftsFromEnv, NodeCraftStore, parseCraftList} from './crafts.js'
 
 async function main(): Promise<void> {
     const argv = process.argv.slice(2)
@@ -21,11 +23,23 @@ async function main(): Promise<void> {
                 'Options:',
                 '  --review                         propose every change for review instead of applying it',
                 '                                   (a file that already holds a review turns this on by itself)',
+                '  --follow[=<dir>]                 log each completed tool call\'s edits for LogiSheets desktop',
+                '                                   to replay as you work (default dir: the desktop app\'s data',
+                '                                   directory). Cannot be combined with --review.',
+                '  --crafts[=all|<id>,<id>…]        offer the crafts installed in LogiSheets desktop: skills_discover',
+                '                                   lists them, skills_use loads one\'s tools; the ids given are',
+                '                                   loaded at start, or every one of them with `all`',
+                '  --crafts-dir=<dir>               read crafts from this folder (one sub-folder per craft, each',
+                '                                   with record.json) instead of the desktop app\'s; turns',
+                '                                   --crafts on by itself',
                 '',
                 'Environment:',
                 '  LOGISHEETS_MCP_TOOLS=core|full   tool surface (default: core)',
                 '  LOGISHEETS_MCP_REVIEW=on|off     same as --review (default: off)',
-                '  LOGISHEETS_MCP_AUTHOR=<name>     who proposed steps are signed by (default: the host\'s name)',
+                '  LOGISHEETS_MCP_AUTHOR=<name>     who steps are signed by (default: the host\'s name)',
+                '  LOGISHEETS_MCP_FOLLOW=on|<dir>   same as --follow (default: off)',
+                '  LOGISHEETS_MCP_CRAFTS=on|all|<ids>  same as --crafts (default: off)',
+                '  LOGISHEETS_MCP_CRAFTS_DIR=<dir>  same as --crafts-dir',
                 '',
                 'Configure your MCP host to run this command; it speaks MCP on stdio,',
                 'not something you interact with directly in a terminal.',
@@ -40,20 +54,70 @@ async function main(): Promise<void> {
     }
 
     const review = argv.includes('--review') || reviewModeFromEnv()
-    const {server, session, tools} = createServer({review})
+    const followArg = argv.find((a) => a === '--follow' || a.startsWith('--follow='))
+    const follow =
+        followArg === undefined
+            ? followDirFromEnv()
+            : followArg === '--follow'
+              ? defaultFollowDir()
+              : followArg.slice('--follow='.length)
+    const craftsArg = argv.find((a) => a === '--crafts' || a.startsWith('--crafts='))
+    const craftsDir =
+        argv.find((a) => a.startsWith('--crafts-dir='))?.slice('--crafts-dir='.length) ??
+        (process.env.LOGISHEETS_MCP_CRAFTS_DIR?.trim() || undefined)
+    const asked =
+        craftsArg === undefined
+            ? craftsFromEnv()
+            : craftsArg === '--crafts'
+              ? []
+              : parseCraftList(craftsArg.slice('--crafts='.length))
+    // Naming a folder of crafts is asking for them: without this the folder
+    // would be read by nothing, silently.
+    const preload: readonly string[] | 'all' | undefined =
+        asked?.length === 1 && asked[0] === 'all'
+            ? 'all'
+            : (asked ?? (craftsDir !== undefined ? [] : undefined))
+    const {server, session, tools, follow: followLog} = createServer({
+        review,
+        ...(follow !== undefined ? {follow} : {}),
+        ...(preload !== undefined
+            ? {
+                  crafts: {
+                      // No host capabilities yet: a craft that needs database
+                      // connections is listed with that said.
+                      store: new NodeCraftStore(
+                          craftsDir !== undefined ? {dir: craftsDir} : {}
+                      ),
+                      preload,
+                  },
+              }
+            : {}),
+    })
     process.stderr.write(
         `logisheets-mcp ${SERVER_VERSION}: ${tools.size} tools (${toolModeFromEnv()} surface${
             review ? ', review mode' : ''
+        }${follow !== undefined ? `, following into ${follow}` : ''}${
+            preload !== undefined ? ', crafts on' : ''
         })\n`
     )
 
+    let closing = false
     const shutdown = (): void => {
-        session.close()
-        process.exit(0)
+        if (closing) return
+        closing = true
+        // Tell a follower the session is over, then let go of the engine.
+        void (followLog?.end('shutdown') ?? Promise.resolve())
+            .catch(() => undefined)
+            .finally(() => {
+                session.close()
+                process.exit(0)
+            })
     }
     process.on('SIGINT', shutdown)
     process.on('SIGTERM', shutdown)
 
+    // Hosts usually end a server by closing its stdin, not by a signal.
+    server.onclose = shutdown
     await server.connect(new StdioServerTransport())
 }
 
