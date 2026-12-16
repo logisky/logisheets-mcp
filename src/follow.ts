@@ -35,10 +35,10 @@
 
 import {randomUUID} from 'node:crypto'
 import {appendFile, mkdir, readdir, rm, stat, writeFile} from 'node:fs/promises'
-import {readFileSync} from 'node:fs'
+import {readdirSync, readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {homedir} from 'node:os'
-import {dirname, join} from 'node:path'
+import {basename, dirname, join} from 'node:path'
 import {
     FOLLOW_PROTOCOL,
     historyMark,
@@ -59,7 +59,12 @@ export const KEEP_SESSIONS = 20
 /** …and any younger than this. */
 export const KEEP_MS = 30 * 24 * 60 * 60 * 1000
 
-/** The desktop app's data directory, where it looks for sessions to follow. */
+/**
+ * The desktop app's data directory. Each distribution is its own app with
+ * its own directory (the Chinese build is `com.logisheets.desktop.zh`, see
+ * crafts.config.json); this is the base one, where every build of the app
+ * looks for sessions to follow.
+ */
 export function desktopAppDataDir(
     platform: NodeJS.Platform = process.platform,
     env: Record<string, string | undefined> = process.env
@@ -72,6 +77,30 @@ export function desktopAppDataDir(
         return join(env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), id)
     }
     return join(env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share'), id)
+}
+
+/**
+ * The data directory of every LogiSheets desktop build on this machine: the
+ * base one first, then `com.logisheets.desktop.<dist>` ones, sorted. The base
+ * one is listed even when it does not exist.
+ */
+export function desktopAppDataDirs(
+    platform: NodeJS.Platform = process.platform,
+    env: Record<string, string | undefined> = process.env
+): string[] {
+    const base = desktopAppDataDir(platform, env)
+    const parent = dirname(base)
+    const prefix = `${basename(base)}.`
+    let others: string[] = []
+    try {
+        others = readdirSync(parent)
+            .filter((n) => n.startsWith(prefix) && n.length > prefix.length)
+            .sort()
+            .map((n) => join(parent, n))
+    } catch {
+        // no data directory at all
+    }
+    return [base, ...others]
 }
 
 /** Where session logs go unless told otherwise. */

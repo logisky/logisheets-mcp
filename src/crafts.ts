@@ -20,11 +20,17 @@ import type {
     InstalledCraftStore,
     InstalledCraftSummary,
 } from 'logisheets-logician'
-import {desktopAppDataDir} from './follow.js'
+import {desktopAppDataDir, desktopAppDataDirs} from './follow.js'
 
-/** `<app-data>/crafts` of LogiSheets desktop on this machine. */
+/** `<app-data>/crafts` of the base LogiSheets desktop build. */
 export function defaultCraftsDir(): string {
     return join(desktopAppDataDir(), 'crafts')
+}
+
+/** `<app-data>/crafts` of every desktop build here (each distribution
+ *  installs its own), base build first. */
+export function defaultCraftsDirs(): string[] {
+    return desktopAppDataDirs().map((d) => join(d, 'crafts'))
 }
 
 /** What the record.json the desktop app writes holds. */
@@ -48,8 +54,12 @@ function validPath(p: string): boolean {
 }
 
 export interface NodeCraftStoreOptions {
-    /** Defaults to the desktop app's crafts directory. */
-    dir?: string
+    /**
+     * Where crafts are installed: one sub-folder per craft. Defaults to the
+     * crafts directory of every desktop build on this machine; a craft in
+     * more than one is taken from the first.
+     */
+    dir?: string | readonly string[]
     /**
      * Host capabilities this server provides (e.g. `dataConnections`). A
      * craft that requires one it lacks is still listed — the model should
@@ -59,24 +69,32 @@ export interface NodeCraftStoreOptions {
 }
 
 export class NodeCraftStore implements InstalledCraftStore {
-    readonly dir: string
+    readonly dirs: readonly string[]
     private readonly capabilities: ReadonlySet<string>
     private readonly modules = new Map<string, Promise<Record<string, unknown>>>()
 
     constructor(opts: NodeCraftStoreOptions = {}) {
-        this.dir = resolve(opts.dir ?? defaultCraftsDir())
+        const dir = opts.dir ?? defaultCraftsDirs()
+        this.dirs = (typeof dir === 'string' ? [dir] : dir).map((d) => resolve(d))
         this.capabilities = opts.capabilities ?? new Set()
     }
 
-    private async record(craftId: string): Promise<InstalledCraftRecord | undefined> {
+    /** The craft's record and the folder it is installed in. */
+    private async record(
+        craftId: string
+    ): Promise<(InstalledCraftRecord & {root: string}) | undefined> {
         if (!VALID_ID.test(craftId)) return undefined
-        try {
-            const text = await readFile(join(this.dir, craftId, 'record.json'), 'utf8')
-            const rec = JSON.parse(text) as InstalledCraftRecord
-            return rec.manifest?.craftId === craftId ? rec : undefined
-        } catch {
-            return undefined
+        for (const dir of this.dirs) {
+            const root = join(dir, craftId)
+            try {
+                const text = await readFile(join(root, 'record.json'), 'utf8')
+                const rec = JSON.parse(text) as InstalledCraftRecord
+                if (rec.manifest?.craftId === craftId) return {...rec, root}
+            } catch {
+                // not installed here
+            }
         }
+        return undefined
     }
 
     /** Capabilities `manifest` needs that this server does not provide. */
@@ -85,15 +103,17 @@ export class NodeCraftStore implements InstalledCraftStore {
     }
 
     async list(): Promise<InstalledCraftSummary[]> {
-        let names: string[]
-        try {
-            names = await readdir(this.dir)
-        } catch {
-            return [] // no desktop app here, or nothing installed yet
+        const all = new Set<string>()
+        for (const dir of this.dirs) {
+            try {
+                for (const name of await readdir(dir)) all.add(name)
+            } catch {
+                // no desktop app here, or nothing installed yet
+            }
         }
         const out: InstalledCraftSummary[] = []
         // Sorted, so the model sees the same list every time.
-        for (const name of names.sort()) {
+        for (const name of [...all].sort()) {
             // `.staging-<id>` is an install in progress.
             if (name.startsWith('.')) continue
             const m = (await this.record(name))?.manifest
@@ -127,7 +147,7 @@ export class NodeCraftStore implements InstalledCraftStore {
         const key = `${craftId}@${rec.version}/${entry}`
         let mod = this.modules.get(key)
         if (mod === undefined) {
-            mod = this.importModule(craftId, entry)
+            mod = this.importModule(rec.root, craftId, entry)
             // A failed import is not cached, so fixing the install is enough.
             mod.catch(() => this.modules.delete(key))
             this.modules.set(key, mod)
@@ -136,10 +156,10 @@ export class NodeCraftStore implements InstalledCraftStore {
     }
 
     private async importModule(
+        root: string,
         craftId: string,
         entry: string
     ): Promise<Record<string, unknown>> {
-        const root = join(this.dir, craftId)
         const file = resolve(root, entry)
         if (!file.startsWith(root + sep)) {
             throw new Error(`craft "${craftId}": "${entry}" is outside the craft`)

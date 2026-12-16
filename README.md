@@ -373,6 +373,12 @@ asserted: after a full session — create a block, attach a field rule, evaluate
 formula, save an `.xlsx` — the process holds six pipes and no sockets, on no
 listening port.
 
+One exception, and only when you ask for it: with `--crafts`, a craft tool may
+query a database connection you saved in LogiSheets desktop. That opens a
+connection to that database's host for the length of the query (read-only, rolled
+back, closed), with the password read from your OS keychain. Nothing else leaves
+the machine, and `--no-data-connections` turns even that off.
+
 ## Development
 
 A thin shell over three LogiSheets packages:

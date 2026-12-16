@@ -32,11 +32,17 @@
     },
     "dependencies": {
         "@modelcontextprotocol/sdk": "^1.30.0",
+        "@napi-rs/keyring": "^2.1.3",
         "logisheets-logician": "^1.18.0",
-        "logisheets-runtime": "^1.18.0"
+        "logisheets-runtime": "^1.18.0",
+        "mysql2": "^3.27.0",
+        "pg": "^8.23.1",
+        "pg-cursor": "^2.22.1"
     },
     "devDependencies": {
         "@types/node": "^22",
+        "@types/pg": "^8.23.1",
+        "@types/pg-cursor": "^2.7.2",
         "typescript": "^5.7.0",
         "vitest": "^3.2.6"
     },

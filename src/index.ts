@@ -28,6 +28,8 @@ export {createLifecycleTools, type OpenWorkbookInput} from './lifecycle.js'
 export {REVIEW_INSTRUCTIONS, reviewModeFromEnv} from './review.js'
 export {
     defaultFollowDir,
+    desktopAppDataDir,
+    desktopAppDataDirs,
     FollowLog,
     followDirFromEnv,
     StepRecorder,
@@ -37,6 +39,14 @@ export * from './follow-replay.js'
 export {
     craftsFromEnv,
     defaultCraftsDir,
+    defaultCraftsDirs,
     NodeCraftStore,
     type NodeCraftStoreOptions,
 } from './crafts.js'
+export {
+    dataConnectionsFromEnv,
+    defaultDataConnectionsFiles,
+    KEYCHAIN_SERVICE,
+    nodeDataConnections,
+    type NodeDataConnectionsOptions,
+} from './data-connections.js'

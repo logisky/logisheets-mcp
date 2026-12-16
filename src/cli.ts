@@ -12,6 +12,7 @@ import {toolModeFromEnv} from './surface.js'
 import {reviewModeFromEnv} from './review.js'
 import {defaultFollowDir, followDirFromEnv} from './follow.js'
 import {craftsFromEnv, NodeCraftStore, parseCraftList} from './crafts.js'
+import {dataConnectionsFromEnv, nodeDataConnections} from './data-connections.js'
 
 async function main(): Promise<void> {
     const argv = process.argv.slice(2)
@@ -32,6 +33,10 @@ async function main(): Promise<void> {
                 '  --crafts-dir=<dir>               read crafts from this folder (one sub-folder per craft, each',
                 '                                   with record.json) instead of the desktop app\'s; turns',
                 '                                   --crafts on by itself',
+                '  --data-connections=<file>        give crafts the database connections listed in this file',
+                '                                   instead of the ones saved in LogiSheets desktop (crafts',
+                '                                   get those by default; queries are always read-only)',
+                '  --no-data-connections            give crafts no database connections',
                 '',
                 'Environment:',
                 '  LOGISHEETS_MCP_TOOLS=core|full   tool surface (default: core)',
@@ -40,6 +45,7 @@ async function main(): Promise<void> {
                 '  LOGISHEETS_MCP_FOLLOW=on|<dir>   same as --follow (default: off)',
                 '  LOGISHEETS_MCP_CRAFTS=on|all|<ids>  same as --crafts (default: off)',
                 '  LOGISHEETS_MCP_CRAFTS_DIR=<dir>  same as --crafts-dir',
+                '  LOGISHEETS_MCP_DATA_CONNECTIONS=on|off|<file>  same as --data-connections (default: on)',
                 '',
                 'Configure your MCP host to run this command; it speaks MCP on stdio,',
                 'not something you interact with directly in a terminal.',
@@ -77,20 +83,37 @@ async function main(): Promise<void> {
         asked?.length === 1 && asked[0] === 'all'
             ? 'all'
             : (asked ?? (craftsDir !== undefined ? [] : undefined))
+    // Only craft tools query databases, so connections come with crafts.
+    // They are the ones the user saved in the desktop app, read-only.
+    const dcArg = argv.find(
+        (a) => a === '--no-data-connections' || a.startsWith('--data-connections=')
+    )
+    // undefined = every desktop build's own list.
+    const dcFile =
+        preload === undefined || dcArg === '--no-data-connections'
+            ? false
+            : dcArg !== undefined
+              ? dcArg.slice('--data-connections='.length)
+              : dataConnectionsFromEnv()
+    const capabilities = new Set<string>(dcFile !== false ? ['dataConnections'] : [])
     const {server, session, tools, follow: followLog} = createServer({
         review,
         ...(follow !== undefined ? {follow} : {}),
         ...(preload !== undefined
             ? {
                   crafts: {
-                      // No host capabilities yet: a craft that needs database
-                      // connections is listed with that said.
-                      store: new NodeCraftStore(
-                          craftsDir !== undefined ? {dir: craftsDir} : {}
-                      ),
+                      // A craft that needs a capability this server lacks is
+                      // still listed, with that said.
+                      store: new NodeCraftStore({
+                          ...(craftsDir !== undefined ? {dir: craftsDir} : {}),
+                          capabilities,
+                      }),
                       preload,
                   },
               }
+            : {}),
+        ...(dcFile !== false
+            ? {dataConnections: nodeDataConnections(dcFile !== undefined ? {file: dcFile} : {})}
             : {}),
     })
     process.stderr.write(
@@ -98,6 +121,10 @@ async function main(): Promise<void> {
             review ? ', review mode' : ''
         }${follow !== undefined ? `, following into ${follow}` : ''}${
             preload !== undefined ? ', crafts on' : ''
+        }${
+            dcFile === false
+                ? ''
+                : `, data connections from ${dcFile ?? 'LogiSheets desktop'}`
         })\n`
     )
 

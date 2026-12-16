@@ -151,6 +151,56 @@ describe('installed crafts', () => {
         expect((await withDb.list())[1]!.description).toBe('Use needs-db for demos')
     })
 
+    it('reads every desktop build\'s crafts, the first folder winning', async () => {
+        // Each distribution is its own app with its own crafts folder.
+        const base = await scratch()
+        const zh = await scratch()
+        await install(base, 'demo')
+        await install(zh, 'demo', {requires: ['dataConnections']})
+        await install(zh, 'zh-only')
+        const store = new NodeCraftStore({dir: [base, zh]})
+        expect((await store.list()).map((c) => c.craftId)).toEqual(['demo', 'zh-only'])
+        expect((await store.get('demo'))?.requires).toBeUndefined()
+        const mod = await store.load('zh-only', 'tools.js')
+        expect(typeof mod.put).toBe('function')
+    })
+
+    it('gives a craft tool the user\'s connections to query', async () => {
+        const dir = await scratch()
+        const root = join(dir, 'db')
+        await mkdir(root, {recursive: true})
+        await writeFile(
+            join(root, 'tools.js'),
+            `export async function rows(ctx, sql) {
+                const [c] = await ctx.dataConnections.list()
+                return ctx.dataConnections.query(c.id, sql)
+            }`
+        )
+        const manifest = {
+            schemaVersion: 1, craftId: 'db', version: '1.0.0', label: 'DB',
+            requires: ['dataConnections'],
+            skill: {description: 'Query', guidance: ''},
+            tools: [tool('rows', {sql: {type: 'string'}}, 'none')],
+        }
+        await writeFile(join(root, 'record.json'), JSON.stringify({craftId: 'db', version: '1.0.0', manifest, installedAt: 0}))
+        const dbFile = join(dir, 'x.db')
+        const {DatabaseSync} = await import('node:sqlite')
+        const db = new DatabaseSync(dbFile)
+        db.exec("CREATE TABLE t (code TEXT, close REAL); INSERT INTO t VALUES ('600519', 1520.5)")
+        db.close()
+        const list = join(dir, 'data-connections.json')
+        await writeFile(list, JSON.stringify({version: 1, connections: [
+            {id: 'c', name: 'local', kind: 'sqlite', host: '', port: 0, database: dbFile, user: '', sslMode: 'disable', hasPassword: false},
+        ]}))
+        const {nodeDataConnections} = await import('./data-connections.js')
+        const {call} = await connect({
+            crafts: {store: new NodeCraftStore({dir, capabilities: new Set(['dataConnections'])}), preload: ['db']},
+            dataConnections: nodeDataConnections({file: list}),
+        })
+        const r = await call<{rows: unknown[][]}>('db_rows', {sql: 'SELECT * FROM t'})
+        expect(r.rows).toEqual([['600519', 1520.5]])
+    })
+
     it('refuses ids and module paths that would leave the crafts directory', async () => {
         const dir = await scratch()
         await install(dir, 'demo')
