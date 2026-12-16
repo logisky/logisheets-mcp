@@ -34,6 +34,16 @@ export interface SaveResult {
     bytes: number
 }
 
+/** The AppData entry LogiSheets reads and writes (src/core/app-data.ts). */
+export const HOST_APP_DATA_NAME = 'logisheets'
+
+interface HostData {
+    /** A readable entry, `craftStates` taken out. */
+    envelope?: Record<string, unknown>
+    /** An entry that is not JSON, kept verbatim. */
+    raw?: string
+}
+
 export class WorkbookSession {
     private readonly runtime = new SpreadsheetRuntime()
     private active: Workbook | undefined
@@ -65,6 +75,19 @@ export class WorkbookSession {
      * back the workbook already active — nothing started over.
      */
     public onOpen: ((base: Uint8Array | undefined) => Promise<void>) | undefined
+    /**
+     * Each craft's state for the open workbook (`ctx.craftState`), by craft
+     * id. Read from the file on {@link open}, written back on every save.
+     */
+    public readonly craftStates = new Map<string, string>()
+    /**
+     * The host's AppData entry the open file came with, minus the craft
+     * states (held above). Kept so a save writes it back: the engine stores
+     * only the AppData a save is given, so saving with none would strip
+     * what LogiSheets put there (block colours, craft widgets, craft state)
+     * from a file the agent merely edited.
+     */
+    private hostData: HostData = {}
 
     /**
      * Run `fn` after everything already queued on this session, and before
@@ -187,7 +210,12 @@ export class WorkbookSession {
         const switched = review !== this.review
         this.review = review
         if (switched) this.onReviewChange?.(review)
-        if (previous !== next) await this.onOpen?.(base)
+        // Re-opening the active file hands back the same handle, edits and
+        // all, so its host data stays as it is too.
+        if (previous !== next) {
+            this.loadHostData(await next.client.getAppData())
+            await this.onOpen?.(base)
+        }
         return {
             source,
             path: next.path,
@@ -223,7 +251,11 @@ export class WorkbookSession {
             )
         }
         const absolute = resolve(target)
-        await this.workbook.saveAs(absolute, '', opts.resolveBlockRefs ?? false)
+        await this.workbook.saveAs(
+            absolute,
+            this.appData(),
+            opts.resolveBlockRefs ?? false
+        )
         this.lastSaved = absolute
         // Size from disk rather than a second `save()` — serializing a whole
         // workbook twice just to report a number is not worth it.
@@ -232,7 +264,7 @@ export class WorkbookSession {
 
     /** Serialize the workbook to base64 `.xlsx` for transports with no shared disk. */
     public exportBase64(resolveBlockRefs = false): {base64: string; bytes: number} {
-        const data = this.workbook.save('', resolveBlockRefs)
+        const data = this.workbook.save(this.appData(), resolveBlockRefs)
         return {
             base64: Buffer.from(data).toString('base64'),
             bytes: data.length,
@@ -247,11 +279,70 @@ export class WorkbookSession {
         return liveSteps(this.client)
     }
 
+    /**
+     * The AppData string to save the workbook with: the host entry the file
+     * came with, with the current craft states. In the shape LogiSheets
+     * writes and reads (src/core/app-data.ts in LogiSheets): an envelope
+     * `{version, blockManager, craftInteractions, craftStates}`.
+     */
+    public appData(): string {
+        const {envelope, raw} = this.hostData
+        if (this.craftStates.size === 0 && envelope === undefined) {
+            // Nothing of ours to add: hand back what came in, unread.
+            return raw ?? ''
+        }
+        // Sorted, so the same state saves to the same bytes.
+        const craftStates = Object.fromEntries(
+            [...this.craftStates.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        )
+        return JSON.stringify({version: 1, ...envelope, craftStates})
+    }
+
+    /** Take the host entry out of a freshly opened file's AppData. */
+    private loadHostData(entries: unknown): void {
+        this.hostData = {}
+        this.craftStates.clear()
+        if (!Array.isArray(entries)) return // an ErrorMessage: no host data
+        const entry = (entries as Array<{name?: unknown; data?: unknown}>).find(
+            (e) => e.name === HOST_APP_DATA_NAME
+        )
+        const data = entry?.data
+        if (typeof data !== 'string' || data.trim() === '') return
+        let parsed: unknown
+        try {
+            parsed = JSON.parse(data)
+        } catch {
+            // Not ours to read; still not ours to delete.
+            this.hostData = {raw: data}
+            return
+        }
+        if (
+            parsed !== null &&
+            typeof parsed === 'object' &&
+            typeof (parsed as {version?: unknown}).version === 'number'
+        ) {
+            const {craftStates, ...rest} = parsed as Record<string, unknown>
+            this.hostData = {envelope: rest}
+            if (craftStates !== null && typeof craftStates === 'object') {
+                for (const [id, json] of Object.entries(craftStates)) {
+                    if (typeof json === 'string') this.craftStates.set(id, json)
+                }
+            }
+            return
+        }
+        // Written before the envelope existed: the whole entry is the
+        // BlockManager's payload. Saved back as an envelope, which is what
+        // LogiSheets itself would do.
+        this.hostData = {envelope: {version: 1, blockManager: data}}
+    }
+
     /** Release every engine resource this session holds. */
     public close(): void {
         this.runtime.closeAll()
         this.active = undefined
         this.lastSaved = undefined
+        this.hostData = {}
+        this.craftStates.clear()
     }
 }
 

@@ -249,8 +249,9 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
         void server.sendToolListChanged().catch(() => undefined)
     }
 
-    // Craft state, per craft, for the open workbook (see craftState below).
-    const craftStates = new Map<string, string>()
+    // Craft state, per craft, belongs to the open workbook: the session
+    // reads it from the file and writes it back on save.
+    const craftStates = session.craftStates
 
     // Follow mode: one recorder for the session, writing one log.
     let recorder: StepRecorder | undefined
@@ -266,7 +267,6 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
         const followed = followLog
         void followed.prune().catch(() => undefined)
         session.onOpen = async (base) => {
-            craftStates.clear()
             // An opened file can carry a review, which switches review mode
             // on by itself; from then on writes are proposals the follower
             // could not replay, so the broadcast stops there.
@@ -275,12 +275,6 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
                 return
             }
             await followed.reset(base)
-        }
-    }
-    if (followLog === undefined && opts.crafts !== undefined) {
-        // State belongs to a document: a newly opened one starts without it.
-        session.onOpen = async () => {
-            craftStates.clear()
         }
     }
     const following = (): boolean =>
@@ -499,7 +493,7 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
                             .finish(
                                 session.client,
                                 {tool: request.params.name, intent, failed},
-                                () => session.workbook.save()
+                                () => session.workbook.save(session.appData())
                             )
                             .catch((err: unknown) =>
                                 log(

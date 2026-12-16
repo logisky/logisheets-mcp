@@ -206,6 +206,49 @@ describe('installed crafts', () => {
         expect(await names()).toContain('demo_put')
     })
 
+    it('reads craft state from the opened file and saves it back, keeping the rest of the host data', async () => {
+        const dir = await scratch()
+        const files = await scratch()
+        await install(dir, 'demo')
+        // A file as LogiSheets saves it: the host envelope in AppData.
+        const runtime = new SpreadsheetRuntime()
+        const made = runtime.createWorkbook()
+        const input = join(files, 'in.xlsx')
+        await writeFile(
+            input,
+            made.save(
+                JSON.stringify({
+                    version: 1,
+                    blockManager: '{"colours":1}',
+                    craftInteractions: {radio: [1]},
+                    craftStates: {demo: '{"note":"from the app"}', other: '{"kept":true}'},
+                })
+            )
+        )
+
+        const {call} = await connect({crafts: {store: new NodeCraftStore({dir}), preload: ['demo']}})
+        await call('open_workbook', {path: input})
+        expect(await call('demo_remember', {note: 'from the agent'})).toEqual({
+            before: '{"note":"from the app"}',
+        })
+        const output = join(files, 'out.xlsx')
+        await call('save_workbook', {path: output})
+
+        const back = runtime.loadWorkbookFromBytes(await readFile(output), 'out.xlsx')
+        const entries = (await back.client.getAppData()) as Array<{name: string; data: string}>
+        expect(entries).toHaveLength(1)
+        expect(JSON.parse(entries[0]!.data)).toEqual({
+            version: 1,
+            blockManager: '{"colours":1}',
+            craftInteractions: {radio: [1]},
+            craftStates: {
+                demo: JSON.stringify({note: 'from the agent'}),
+                other: '{"kept":true}',
+            },
+        })
+        runtime.closeAll()
+    })
+
     it('loads every craft in the folder when asked for all', async () => {
         const dir = await scratch()
         await install(dir, 'demo')
