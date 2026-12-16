@@ -274,7 +274,8 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
                 await followed.end('review')
                 return
             }
-            await followed.reset(base)
+            // A new workbook is logged as its bytes too (see FollowLog.reset).
+            await followed.reset(base ?? session.workbook.save(session.appData()))
         }
     }
     const following = (): boolean =>
@@ -478,6 +479,9 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
                         return tool.handler(args, ctx)
                     }
                     const rec = recorder
+                    if (rec.log.needsBase) {
+                        rec.log.prime(session.workbook.save(session.appData()))
+                    }
                     await rec.begin(session.client)
                     ctx.workbook = rec.wrap(session.client)
                     let failed = true

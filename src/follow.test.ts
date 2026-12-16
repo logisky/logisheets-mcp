@@ -15,7 +15,7 @@ import {join} from 'node:path'
 import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js'
 import type {CallToolResult} from '@modelcontextprotocol/sdk/types.js'
-import {SpreadsheetRuntime} from 'logisheets-runtime'
+import {SpreadsheetRuntime, type Workbook} from 'logisheets-runtime'
 import {afterEach, describe, expect, it} from 'vitest'
 import {createServer} from './server.js'
 import type {WorkbookSession} from './session.js'
@@ -105,10 +105,12 @@ async function follow(dir: string) {
     ) as FollowSessionInfo
     const runtime = new SpreadsheetRuntime()
     runtimes.push(runtime)
-    let wb = runtime.createWorkbook()
+    // A log always begins with the workbook it started from.
+    let wb: Workbook | undefined
     const craftStates = new Map<string, string>()
     for (const r of await records(dir)) {
         if (isFollowStep(r)) {
+            if (wb === undefined) throw new Error(`step ${r.seq} before any reset`)
             const out = await replayStep(
                 wb.client as unknown as FollowClient,
                 r,
@@ -117,16 +119,11 @@ async function follow(dir: string) {
             )
             expect(out, JSON.stringify(out)).toEqual({ok: true})
         } else if (r.op === 'reset') {
-            runtime.close(wb)
-            wb =
-                r.base === undefined
-                    ? runtime.createWorkbook()
-                    : runtime.loadWorkbookFromBytes(
-                          await readFile(join(dir, r.base)),
-                          r.base
-                      )
+            if (wb !== undefined) runtime.close(wb)
+            wb = runtime.loadWorkbookFromBytes(await readFile(join(dir, r.base)), r.base)
         }
     }
+    if (wb === undefined) throw new Error('the log has no reset')
     return {wb, info, craftStates}
 }
 
@@ -336,9 +333,15 @@ describe('follow mode', () => {
 
         const dir = await sessionDir(root)
         const log = await records(dir)
-        const reset = log.find((r) => !isFollowStep(r) && r.op === 'reset')
-        expect(reset).toMatchObject({op: 'reset', base: 'base-1.xlsx'})
-        expect(await readFile(join(dir, 'base-1.xlsx'))).toEqual(await readFile(path))
+        // The scratch workbook is logged as where the session began, before
+        // its first step; the opened file is the second starting point.
+        const resets = log.filter((r) => !isFollowStep(r) && r.op === 'reset')
+        expect(resets.map((r) => (r as {base: string}).base)).toEqual([
+            'base-1.xlsx',
+            'base-2.xlsx',
+        ])
+        expect(log[0]).toMatchObject({op: 'reset', base: 'base-1.xlsx'})
+        expect(await readFile(join(dir, 'base-2.xlsx'))).toEqual(await readFile(path))
 
         const {wb} = await follow(dir)
         expect(Buffer.from(wb.save())).toEqual(Buffer.from(session.workbook.save()))

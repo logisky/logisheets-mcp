@@ -189,22 +189,37 @@ export class FollowLog {
         )
     }
 
-    /** The workbook started over: an opened file, or a new empty one. */
-    public async reset(base: Uint8Array | undefined): Promise<void> {
+    /**
+     * The workbook started over: an opened file, or a new empty one, as the
+     * bytes it starts from. Always a file: a follower cannot be trusted to
+     * make an empty workbook identical to this engine's.
+     */
+    public async reset(base: Uint8Array): Promise<void> {
         if (this.stopped) return
+        this.starting = undefined
         await this.init()
-        let file: string | undefined
-        if (base !== undefined) {
-            file = `base-${++this.bases}.xlsx`
-            await writeFile(join(this.dir, file), base)
-        }
-        await this.append({
-            seq: ++this.seq,
-            at: this.now(),
-            op: 'reset',
-            ...(file !== undefined ? {base: file} : {}),
-        })
+        const file = `base-${++this.bases}.xlsx`
+        await writeFile(join(this.dir, file), base)
+        await this.append({seq: ++this.seq, at: this.now(), op: 'reset', base: file})
     }
+
+    /** True until a base is logged: {@link prime} must then be told the
+     *  workbook's bytes before each call. */
+    public get needsBase(): boolean {
+        return this.bases === 0 && !this.stopped
+    }
+
+    /**
+     * Where the workbook stands before a call, for a log that has no base
+     * yet — the scratch workbook the agent wrote into without opening one.
+     * Kept in memory; logged as a reset only before the first step, so a
+     * session that changes nothing still leaves nothing behind.
+     */
+    public prime(base: Uint8Array): void {
+        if (this.needsBase) this.starting = base
+    }
+
+    private starting: Uint8Array | undefined
 
     /** Record one completed tool call, then a snapshot when one is due. */
     public async step(
@@ -212,6 +227,7 @@ export class FollowLog {
         snapshot: () => Uint8Array
     ): Promise<void> {
         if (this.stopped) return
+        if (this.starting !== undefined) await this.reset(this.starting)
         await this.append({seq: ++this.seq, at: this.now(), ...step})
         if (++this.steps % SNAPSHOT_EVERY === 0) {
             const seq = ++this.seq

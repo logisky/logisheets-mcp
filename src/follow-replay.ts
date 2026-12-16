@@ -93,9 +93,9 @@ export interface FollowReset {
     seq: number
     at: number
     op: 'reset'
-    /** File name of the new starting point in the session directory, or
-     *  absent for a new, empty workbook. */
-    base?: string
+    /** File name of the new starting point in the session directory. A new,
+     *  empty workbook is a file too: a log always begins with a reset. */
+    base: string
 }
 
 /** Nothing more will be written, and why. */
