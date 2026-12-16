@@ -96,8 +96,10 @@ async function main(): Promise<void> {
               ? dcArg.slice('--data-connections='.length)
               : dataConnectionsFromEnv()
     const capabilities = new Set<string>(dcFile !== false ? ['dataConnections'] : [])
-    const {server, session, tools, follow: followLog} = createServer({
+    const engines = Number(process.env.LOGISHEETS_MCP_SCRATCH_ENGINES)
+    const {server, session, tools, scratch, follow: followLog} = createServer({
         review,
+        ...(Number.isInteger(engines) && engines > 0 ? {scratchEngines: engines} : {}),
         ...(follow !== undefined ? {follow} : {}),
         ...(preload !== undefined
             ? {
@@ -135,7 +137,8 @@ async function main(): Promise<void> {
         // Tell a follower the session is over, then let go of the engine.
         void (followLog?.end('shutdown') ?? Promise.resolve())
             .catch(() => undefined)
-            .finally(() => {
+            .finally(async () => {
+                await scratch.closeAll().catch(() => undefined)
                 session.close()
                 process.exit(0)
             })

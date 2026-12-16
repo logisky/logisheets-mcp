@@ -31,6 +31,7 @@ import type {
     ToolDataConnections,
 } from 'logisheets-logician'
 import {WorkbookSession} from './session.js'
+import {DEFAULT_SCRATCH_LIMIT, ScratchPool} from './scratch.js'
 import {mcpName, selectTools, toolModeFromEnv, type ToolMode} from './surface.js'
 import {validateToolInput} from './validate.js'
 import {
@@ -146,6 +147,12 @@ export interface CreateServerOptions {
      */
     dataConnections?: ToolDataConnections
     /**
+     * How many scratch workbooks craft tools may have open at once, each in
+     * an engine of its own (see scratch.ts). Defaults to
+     * {@link DEFAULT_SCRATCH_LIMIT}; LOGISHEETS_MCP_SCRATCH_ENGINES in the CLI.
+     */
+    scratchEngines?: number
+    /**
      * Where tool progress lines go. Defaults to stderr — on the stdio
      * transport, stdout carries JSON-RPC frames and writing anything else
      * there corrupts the stream.
@@ -161,6 +168,8 @@ export interface CreatedServer {
     tools: Map<string, Tool>
     /** The session log, when following is on. */
     follow?: FollowLog
+    /** Craft tools' scratch workbooks. `closeAll` on shutdown. */
+    scratch: ScratchPool
 }
 
 /** Translate a logician tool into its MCP wire description. */
@@ -200,6 +209,12 @@ function toMcpTool(t: Tool, askIntent: boolean, name: string): McpTool {
  */
 export function createServer(opts: CreateServerOptions = {}): CreatedServer {
     const session = opts.session ?? new WorkbookSession()
+    // Scratch files go next to the workbook they belong to.
+    const scratch = new ScratchPool({
+        limit: opts.scratchEngines ?? DEFAULT_SCRATCH_LIMIT,
+        folder: () =>
+            session.path !== undefined ? dirname(session.path) : process.cwd(),
+    })
     const mode = opts.mode ?? toolModeFromEnv()
     const review = opts.review ?? reviewModeFromEnv()
     const followDir = opts.follow ?? followDirFromEnv()
@@ -455,6 +470,7 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
                 ...(opts.dataConnections !== undefined
                     ? {dataConnections: opts.dataConnections}
                     : {}),
+                scratchWorkbooks: scratch,
             }
 
             try {
@@ -558,7 +574,13 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
         }
     )
 
-    return {server, session, tools, ...(followLog ? {follow: followLog} : {})}
+    return {
+        server,
+        session,
+        tools,
+        scratch,
+        ...(followLog ? {follow: followLog} : {}),
+    }
 }
 
 /** A logician registry that also hands each tool to the server's list. */
