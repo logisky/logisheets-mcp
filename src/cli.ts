@@ -11,7 +11,7 @@ import {createServer, SERVER_VERSION} from './server.js'
 import {toolModeFromEnv} from './surface.js'
 import {reviewModeFromEnv} from './review.js'
 import {defaultFollowDir, followDirFromEnv} from './follow.js'
-import {craftsFromEnv, NodeCraftStore, parseCraftList} from './crafts.js'
+import {craftsFromEnv, NodeCraftStore, parseCraftList, preloadedCraftGuidance} from './crafts.js'
 import {dataConnectionsFromEnv, nodeDataConnections} from './data-connections.js'
 
 async function main(): Promise<void> {
@@ -97,20 +97,30 @@ async function main(): Promise<void> {
               : dataConnectionsFromEnv()
     const capabilities = new Set<string>(dcFile !== false ? ['dataConnections'] : [])
     const engines = Number(process.env.LOGISHEETS_MCP_SCRATCH_ENGINES)
+    const craftStore =
+        preload !== undefined
+            ? // A craft that needs a capability this server lacks is still
+              // listed, with that said.
+              new NodeCraftStore({
+                  ...(craftsDir !== undefined ? {dir: craftsDir} : {}),
+                  capabilities,
+              })
+            : undefined
+    // Read now: instructions go out in the handshake, before the crafts load.
+    const guidance =
+        craftStore !== undefined && preload !== undefined
+            ? await preloadedCraftGuidance(craftStore, preload)
+            : undefined
     const {server, session, tools, scratch, follow: followLog} = createServer({
         review,
         ...(Number.isInteger(engines) && engines > 0 ? {scratchEngines: engines} : {}),
         ...(follow !== undefined ? {follow} : {}),
-        ...(preload !== undefined
+        ...(craftStore !== undefined && preload !== undefined
             ? {
                   crafts: {
-                      // A craft that needs a capability this server lacks is
-                      // still listed, with that said.
-                      store: new NodeCraftStore({
-                          ...(craftsDir !== undefined ? {dir: craftsDir} : {}),
-                          capabilities,
-                      }),
+                      store: craftStore,
                       preload,
+                      ...(guidance !== undefined ? {guidance} : {}),
                   },
               }
             : {}),
@@ -122,7 +132,7 @@ async function main(): Promise<void> {
         `logisheets-mcp ${SERVER_VERSION}: ${tools.size} tools (${toolModeFromEnv()} surface${
             review ? ', review mode' : ''
         }${follow !== undefined ? `, following into ${follow}` : ''}${
-            preload !== undefined ? ', crafts on' : ''
+            preload !== undefined ? ', crafts on: their tools come on top' : ''
         }${
             dcFile === false
                 ? ''

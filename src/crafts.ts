@@ -175,6 +175,44 @@ export class NodeCraftStore implements InstalledCraftStore {
     }
 }
 
+/** The MCP name of a craft tool, or of `skills__use`: prefixed by its
+ *  namespace with one underscore (`factor-lab_load_dataset`). */
+export function craftToolName(t: {namespace: string; name: string}): string {
+    return `${t.namespace}_${t.name}`
+}
+
+/**
+ * What the server's instructions say about the crafts loaded at start: each
+ * one's guidance, which is how its tools are meant to be used.
+ *
+ * Without it the guidance reaches the agent only as `skills_use`'s answer,
+ * and an agent whose tools are already listed has no reason to call that.
+ * Read before the server starts, since instructions go out in the MCP
+ * handshake. A craft that is not installed, or has no guidance, is left out.
+ */
+export async function preloadedCraftGuidance(
+    store: InstalledCraftStore,
+    preload: readonly string[] | 'all'
+): Promise<string | undefined> {
+    const ids =
+        preload === 'all' ? (await store.list()).map((c) => c.craftId) : preload
+    const parts: string[] = []
+    for (const craftId of ids) {
+        const m = await store.get(craftId).catch(() => undefined)
+        const guidance = m?.skill?.guidance?.trim()
+        if (m === undefined || !guidance) continue
+        parts.push(`## ${m.label} (craft \`${craftId}\`)\n\n${guidance}`)
+    }
+    if (parts.length === 0) return undefined
+    return [
+        '# Crafts loaded at start',
+        '',
+        "Their tools are listed with the craft's id as a prefix. Each craft's guidance below is how its tools are meant to be used: follow it. `skills_use` with the craft's id gives it again.",
+        '',
+        parts.join('\n\n'),
+    ].join('\n')
+}
+
 /** `LOGISHEETS_MCP_CRAFTS`: unset or `off` → none; `on` → discovery only;
  *  otherwise a comma-separated list of craft ids to load at start (`all`
  *  for every one; the caller resolves it). */

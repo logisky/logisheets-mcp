@@ -38,6 +38,8 @@ export {
 export * from './follow-replay.js'
 export {
     craftsFromEnv,
+    craftToolName,
+    preloadedCraftGuidance,
     defaultCraftsDir,
     defaultCraftsDirs,
     NodeCraftStore,

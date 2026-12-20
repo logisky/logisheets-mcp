@@ -13,7 +13,7 @@ import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js'
 import type {CallToolResult} from '@modelcontextprotocol/sdk/types.js'
 import {SpreadsheetRuntime} from 'logisheets-runtime'
 import {afterEach, describe, expect, it} from 'vitest'
-import {craftsFromEnv, NodeCraftStore} from './crafts.js'
+import {craftsFromEnv, NodeCraftStore, preloadedCraftGuidance} from './crafts.js'
 import {
     isFollowStep,
     parseFollowLog,
@@ -245,6 +245,39 @@ describe('installed crafts', () => {
 
         // No connections were given to this server.
         expect(await call('demo_probe')).toEqual({db: false})
+    })
+
+    it('names every tool the way it is listed, in descriptions and answers', async () => {
+        const dir = await scratch()
+        await install(dir, 'demo')
+        const {call, client} = await connect({crafts: {store: new NodeCraftStore({dir})}})
+        const listed = (await client.listTools()).tools
+        const text = JSON.stringify(listed.filter((t) => t.name.startsWith('skills_')))
+        expect(text).toContain('skills_use')
+        expect(text).toContain('skills_discover')
+        expect(text).not.toMatch(/skills__/)
+        const used = await call<{tools: string[]}>('skills_use', {craftId: 'demo'})
+        const now = (await client.listTools()).tools.map((t) => t.name)
+        expect(used.tools).toEqual(['demo_put', 'demo_remember', 'demo_probe'])
+        for (const t of used.tools) expect(now).toContain(t)
+    })
+
+    it('tells the agent the preloaded crafts\' guidance in its instructions', async () => {
+        const dir = await scratch()
+        await install(dir, 'demo')
+        await install(dir, 'bare', {noTools: true})
+        const store = new NodeCraftStore({dir})
+        const guidance = await preloadedCraftGuidance(store, ['demo', 'bare', 'missing'])
+        expect(guidance).toContain('Be kind.')
+        expect(guidance).toContain('Craft demo')
+        expect(guidance).not.toContain('bare')
+        expect(await preloadedCraftGuidance(store, ['bare'])).toBeUndefined()
+        expect(await preloadedCraftGuidance(store, 'all')).toBe(guidance)
+
+        const {client} = await connect({crafts: {store, preload: ['demo'], ...(guidance ? {guidance} : {})}})
+        const instructions = client.getInstructions() ?? ''
+        expect(instructions).toContain('A real, Excel-compatible spreadsheet engine')
+        expect(instructions).toContain('Be kind.')
     })
 
     it('loads the crafts asked for at start before the first listing', async () => {

@@ -32,6 +32,7 @@ import type {
 } from 'logisheets-logician'
 import {WorkbookSession} from './session.js'
 import {DEFAULT_SCRATCH_LIMIT, ScratchPool} from './scratch.js'
+import {craftToolName} from './crafts.js'
 import {mcpName, selectTools, toolModeFromEnv, type ToolMode} from './surface.js'
 import {validateToolInput} from './validate.js'
 import {
@@ -140,7 +141,16 @@ export interface CreateServerOptions {
      * in `preload` (or every listed craft, for `'all'`) are loaded before the
      * first listing. Off when absent.
      */
-    crafts?: {store: InstalledCraftStore; preload?: readonly string[] | 'all'}
+    crafts?: {
+        store: InstalledCraftStore
+        preload?: readonly string[] | 'all'
+        /**
+         * Added to the instructions: the preloaded crafts' guidance, from
+         * {@link preloadedCraftGuidance} (async, so the caller reads it before
+         * the server starts).
+         */
+        guidance?: string
+    }
     /**
      * The user's database connections, for craft tools that query them.
      * Absent means this server has no `dataConnections` capability.
@@ -248,9 +258,11 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
             // The list changes when review mode comes on with an opened file:
             // writes gain `intent`, and the review tools appear.
             capabilities: {tools: {listChanged: true}, resources: {}},
-            instructions: review
-                ? `${INSTRUCTIONS}\n\n${REVIEW_INSTRUCTIONS}`
-                : INSTRUCTIONS,
+            instructions: [
+                INSTRUCTIONS,
+                ...(review ? [REVIEW_INSTRUCTIONS] : []),
+                ...(opts.crafts?.guidance ? [opts.crafts.guidance] : []),
+            ].join('\n\n'),
         }
     )
 
@@ -357,7 +369,7 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
         const registry = new CraftRegistry((t) => {
             // Prefixed by the craft, so a craft tool can never shadow a core
             // one, and the agent can tell whose tool it is calling.
-            const name = `${t.namespace}_${t.name}`
+            const name = craftToolName(t)
             if (tools.has(name)) {
                 log(`crafts: "${name}" is already a tool; not loading it again`)
                 return
@@ -366,7 +378,12 @@ export function createServer(opts: CreateServerOptions = {}): CreatedServer {
             void server.sendToolListChanged().catch(() => undefined)
         })
         registry.registerMany(
-            makeCraftSkillTools(opts.crafts.store, registry, {craftState})
+            makeCraftSkillTools(opts.crafts.store, registry, {
+                craftState,
+                // So the names in its descriptions and answers are the ones
+                // listed here.
+                toolName: craftToolName,
+            })
         )
         const use = registry.get('skills__use')
         const wanted = opts.crafts.preload ?? []
