@@ -17,7 +17,7 @@
  *   data-connections.test.ts carry db.rs's own expectations.
  *
  * Drivers load on first use, so a server that never queries never loads
- * them: pg + pg-cursor, mysql2, node:sqlite (Node 22.13+), @napi-rs/keyring.
+ * them: pg + pg-cursor, mysql2, node:sqlite, @napi-rs/keyring.
  */
 
 import {readFile} from 'node:fs/promises'
@@ -611,7 +611,7 @@ async function runSqlite(c: DataConnectionInfo, req: Request): Promise<DataQuery
     try {
         sqlite = await import('node:sqlite')
     } catch {
-        throw new Error(`SQLite connections need Node 22.13 or later; this is ${process.version}`)
+        throw new Error(`SQLite connections need Node 24 or later; this is ${process.version}`)
     }
     // A read-only handle, so nothing can write whatever the SQL says;
     // query_only on top makes the error say so plainly.

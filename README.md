@@ -172,7 +172,7 @@ found that saves were dropping everything the engine had no opinion about.
 
 ## Install
 
-Requires Node 20+.
+Requires Node 24+.
 
 ```bash
 npm install -g logisheets-mcp

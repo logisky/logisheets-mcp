@@ -126,9 +126,6 @@ async function connect(opts: CreateServerOptions) {
     return {...created, client, call, names}
 }
 
-// SQLite comes with Node from 22.13.
-const sqlite = await import('node:sqlite').catch(() => undefined)
-
 describe('installed crafts', () => {
     it('are off unless asked for', async () => {
         expect(craftsFromEnv({})).toBeUndefined()
@@ -168,7 +165,7 @@ describe('installed crafts', () => {
         expect(typeof mod.put).toBe('function')
     })
 
-    it.skipIf(!sqlite)('gives a craft tool the user\'s connections to query', async () => {
+    it('gives a craft tool the user\'s connections to query', async () => {
         const dir = await scratch()
         const root = join(dir, 'db')
         await mkdir(root, {recursive: true})
@@ -187,7 +184,8 @@ describe('installed crafts', () => {
         }
         await writeFile(join(root, 'record.json'), JSON.stringify({craftId: 'db', version: '1.0.0', manifest, installedAt: 0}))
         const dbFile = join(dir, 'x.db')
-        const db = new sqlite!.DatabaseSync(dbFile)
+        const {DatabaseSync} = await import('node:sqlite')
+        const db = new DatabaseSync(dbFile)
         db.exec("CREATE TABLE t (code TEXT, close REAL); INSERT INTO t VALUES ('600519', 1520.5)")
         db.close()
         const list = join(dir, 'data-connections.json')
