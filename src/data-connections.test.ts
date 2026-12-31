@@ -1,7 +1,6 @@
 import {mkdtempSync, existsSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {DatabaseSync} from 'node:sqlite'
 import {describe, expect, it} from 'vitest'
 import {
     bytesCell,
@@ -16,6 +15,9 @@ import {
     timeCell,
     utcDatetimeCell,
 } from './data-connections.js'
+
+// SQLite comes with Node from 22.13; older ones get an error saying so.
+const sqlite = await import('node:sqlite').catch(() => undefined)
 
 // These are db.rs's own expectations (src-tauri/src/db/tests.rs): a craft
 // must get the same cells from the app and from this server.
@@ -88,7 +90,7 @@ function tempDir(): string {
 function seeded(): {conns: ReturnType<typeof nodeDataConnections>; dir: string} {
     const dir = tempDir()
     const dbPath = join(dir, 'seed.db')
-    const db = new DatabaseSync(dbPath)
+    const db = new sqlite!.DatabaseSync(dbPath)
     db.exec(`CREATE TABLE t (
         id INTEGER, name TEXT, price DECIMAL(10,2), active BOOLEAN,
         born DATE, big INTEGER, note TEXT, data BLOB
@@ -122,7 +124,7 @@ function seeded(): {conns: ReturnType<typeof nodeDataConnections>; dir: string} 
     return {conns, dir}
 }
 
-describe('sqlite', () => {
+describe.skipIf(!sqlite)('sqlite', () => {
     it('lists the saved connections; none without a file', async () => {
         const {conns} = seeded()
         expect((await conns.list()).map((c) => c.id)).toEqual(['s', 'gone'])
