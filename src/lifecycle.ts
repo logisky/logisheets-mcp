@@ -16,6 +16,7 @@
 
 import type {Tool} from 'logisheets-logician'
 import type {OpenResult, SaveResult, WorkbookSession} from './session.js'
+import {proposedStepsText, readProposedSteps} from './review-tools.js'
 
 /**
  * The active workbook, addressable as an MCP resource.
@@ -49,7 +50,7 @@ export interface OpenWorkbookInput {
 
 function openWorkbook(session: WorkbookSession): Tool<
     OpenWorkbookInput,
-    OpenResult
+    OpenResult & {proposedSteps?: number; reviewerNotes?: number}
 > {
     return {
         namespace: 'workbook',
@@ -94,11 +95,27 @@ function openWorkbook(session: WorkbookSession): Tool<
                     : result.source === 'bytes'
                       ? ' from uploaded bytes'
                       : ''
+            const opened = `Opened ${result.source} workbook${where}: ${
+                result.sheets.length
+            } sheet(s) — ${result.sheets.join(', ')}`
+            // A file back from review: say so up front, or the agent works
+            // on without ever reading what the reviewer asked for.
+            const review = await readProposedSteps(session)
+            const {steps, notes} = review
+            if (steps.length === 0) return {data: result, display: opened}
+            const pending = `${steps.length} proposed step(s) are still pending review${
+                notes > 0 ? `, ${notes} with a note from the reviewer` : ''
+            }.`
+            // Turned on by this file: say what changed, and hand over the
+            // steps and notes right here — a host that does not refresh its
+            // tool list after the switch never shows the agent the review
+            // tools, and the server's instructions were sent long ago.
+            const next = result.reviewModeOn
+                ? `\n\nREVIEW MODE IS NOW ON for this workbook: it holds a review nobody has decided yet, so nothing can be written to it directly. Every change you make from here is added to the review as one more proposed step for the person to accept or reject. Give each write an \`intent\` — one sentence, in the user's language, saying what it is for.\n\n${proposedStepsText(review)}\n\nAnswer the notes: redo a step that was sent back (withdraw_proposed_steps, then propose again) or add a follow-up step. You cannot accept steps; save_workbook keeps the review in the file.`
+                : ' Read them with list_proposed_steps before changing anything.'
             return {
-                data: result,
-                display: `Opened ${result.source} workbook${where}: ${
-                    result.sheets.length
-                } sheet(s) — ${result.sheets.join(', ')}`,
+                data: {...result, proposedSteps: steps.length, reviewerNotes: notes},
+                display: `${opened}\n${pending}${next}`,
             }
         },
     }
@@ -106,7 +123,10 @@ function openWorkbook(session: WorkbookSession): Tool<
 
 function saveWorkbook(
     session: WorkbookSession
-): Tool<{path?: string; resolve_block_refs?: boolean}, SaveResult> {
+): Tool<
+    {path?: string; resolve_block_refs?: boolean},
+    SaveResult & {proposedSteps?: number}
+> {
     return {
         namespace: 'workbook',
         name: 'save_workbook',
@@ -134,20 +154,34 @@ function saveWorkbook(
                     type: 'boolean',
                     default: false,
                     description:
-                        'Rewrite BLOCKREF/BLOCKREFS as ordinary A1 references. Set this when the human will open the file in Excel; Excel has no BLOCKREF function and would show #NAME? on recalculation. One-way: a resolved file is an export, not a round trip.',
+                        'Rewrite BLOCKREF/BLOCKREFS as ordinary A1 references. Set this when the human will open the file in Excel; Excel has no BLOCKREF function and would show #NAME? on recalculation. One-way: a resolved file is an export, not a round trip, so it also leaves out what LogiSheets keeps for itself (craft state, block colours).',
                 },
             },
         },
         handler: async (input) => {
+            const pending = await session.pendingSteps()
+            // Resolving is for Excel, and Excel cannot open a review: it would
+            // show the workbook as it was, with none of the proposal in it,
+            // and nothing to say so.
+            if (pending > 0 && input.resolve_block_refs === true) {
+                throw new Error(
+                    `the workbook holds ${pending} proposed step(s) that nobody has accepted yet. ` +
+                        'Excel cannot show a review — it would open the workbook as it was, without your changes. ' +
+                        'Save without resolve_block_refs and have the file reviewed in LogiSheets first.'
+                )
+            }
             const result = await session.saveTo(input.path, {
                 resolveBlockRefs: input.resolve_block_refs === true,
             })
             return {
-                data: result,
+                data: pending > 0 ? {...result, proposedSteps: pending} : result,
                 display:
                     `Saved ${result.bytes} bytes to ${result.path}` +
                     (input.resolve_block_refs === true
                         ? ' (block formulas resolved to A1 — Excel can recalculate it)'
+                        : '') +
+                    (pending > 0
+                        ? ` — ${pending} proposed step(s) saved for review. The cells hold the workbook as it was; opening the file in LogiSheets shows your steps to accept or reject.`
                         : ''),
             }
         },

@@ -172,7 +172,7 @@ found that saves were dropping everything the engine had no opinion about.
 
 ## Install
 
-Requires Node 20+.
+Requires Node 24+.
 
 ```bash
 npm install -g logisheets-mcp
@@ -282,7 +282,7 @@ correct, the table incomplete, nothing that looks wrong. `describe_block` names
 the missing groups and `refresh_pivot` reinstates them, which is why the pair
 ships in the core surface rather than behind the flag.
 
-Set `LOGISHEETS_MCP_TOOLS=full` for 73: undo/redo, formatting, merges, comments,
+Set `LOGISHEETS_MCP_TOOLS=full` for 75: undo/redo, formatting, merges, comments,
 checkpoints, block move/resize, cross-block links, block permissions,
 `chart_suggest`, defining and renaming names, raw row/column structure. Mutating tools carry MCP's
 `readOnlyHint` / `destructiveHint` annotations so a host can gate them behind
@@ -292,6 +292,58 @@ Chart tools keep a namespace prefix where every other tool drops one. Inside
 their namespace they are called `list`, `insert`, `update` and `delete`, and a
 bare `delete` sitting next to `delete_rows` and `delete_block_rows` is a coin
 flip for the model — which is the cost this whole section exists to avoid.
+
+## Review mode: the agent proposes, you decide
+
+Start the server with `--review` (or `LOGISHEETS_MCP_REVIEW=on`) and nothing the
+agent writes is applied. Every tool call that changes the workbook becomes one
+proposed step, signed by the agent and carrying the one sentence it was asked to
+give for it (`intent`, a parameter every write is offered in this mode). The
+agent still reads its own proposal and keeps building on it.
+
+```json
+"args": ["-y", "logisheets-mcp", "--review"]
+```
+
+`save_workbook` then writes a file whose cells are the workbook **as it was**,
+with the proposal riding along beside them. Open it in
+[LogiSheets](https://github.com/logisky/LogiSheets) and it comes up as a review:
+each step with its sentence and the exact cells it touched, to accept, cut back
+at any step, or throw away. One call is one step, however many writes the tool
+made, so a person never has to accept half of one.
+
+Steps are signed with the name your host gives in the MCP handshake, so the
+reviewer sees who proposed them — set `LOGISHEETS_MCP_AUTHOR` to sign them
+otherwise (say, after the job the agent runs for).
+
+The agent cannot accept its own steps, and a proposal will not be exported for
+Excel (`resolve_block_refs`) — Excel would open the old workbook with none of the
+changes and nothing to say so.
+
+### The second round
+
+The reviewer can leave a note on any step they want changed ("the email says 20,
+not 10") and save. Give the file back to the agent: `open_workbook` says how many
+steps are still pending and how many carry a note, and two tools answer them.
+
+- `list_proposed_steps`: each pending step, with its sentence and the reviewer's
+  note.
+- `withdraw_proposed_steps`: takes back a step and every step after it, and
+  hands back their intents and notes to propose again, so a step that was sent
+  back is redone instead of being patched on top. It is the same cut the
+  reviewer makes: a review is decided as a prefix, never a pick, because a later
+  step may build on an earlier one. Only steps an AI proposed can be withdrawn.
+
+Steps the reviewer already accepted are part of the workbook by then, so the
+agent only ever sees what is still open.
+
+A file that holds a review switches review mode on by itself, even on a server
+started without `--review`: such a workbook refuses every direct write until
+someone decides the review, so the agent's work can only be more proposals.
+`open_workbook` says so and includes the pending steps and notes; hosts that
+follow `notifications/tools/list_changed` also get the review tools and the
+`intent` parameter. Opening a workbook without a review goes back to the mode
+the server was started in.
 
 ## The file you get back
 
@@ -320,6 +372,12 @@ An air-gapped machine is a supported way to run this. Checked rather than
 asserted: after a full session — create a block, attach a field rule, evaluate a
 formula, save an `.xlsx` — the process holds six pipes and no sockets, on no
 listening port.
+
+One exception, and only when you ask for it: with `--crafts`, a craft tool may
+query a database connection you saved in LogiSheets desktop. That opens a
+connection to that database's host for the length of the query (read-only, rolled
+back, closed), with the password read from your OS keychain. Nothing else leaves
+the machine, and `--no-data-connections` turns even that off.
 
 ## Development
 

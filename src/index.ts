@@ -25,3 +25,30 @@ export {
     type WorkbookClient,
 } from './session.js'
 export {createLifecycleTools, type OpenWorkbookInput} from './lifecycle.js'
+export {REVIEW_INSTRUCTIONS, reviewModeFromEnv} from './review.js'
+export {
+    defaultFollowDir,
+    desktopAppDataDir,
+    desktopAppDataDirs,
+    FollowLog,
+    followDirFromEnv,
+    StepRecorder,
+} from './follow.js'
+// The replay side has no Node imports, so a follower in a webview can use it.
+export * from './follow-replay.js'
+export {
+    craftsFromEnv,
+    craftToolName,
+    preloadedCraftGuidance,
+    defaultCraftsDir,
+    defaultCraftsDirs,
+    NodeCraftStore,
+    type NodeCraftStoreOptions,
+} from './crafts.js'
+export {
+    dataConnectionsFromEnv,
+    defaultDataConnectionsFiles,
+    KEYCHAIN_SERVICE,
+    nodeDataConnections,
+    type NodeDataConnectionsOptions,
+} from './data-connections.js'

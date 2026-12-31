@@ -343,7 +343,10 @@ describe('logisheets-mcp agent loop', () => {
 
     it('exposes a small core surface with clean, unique names', () => {
         const {tools} = createServer({mode: 'core'})
-        const names = [...tools.keys()]
+        // The review tools are listed only while a review is open.
+        const names = [...tools.entries()]
+            .filter(([, t]) => t.namespace !== 'review')
+            .map(([name]) => name)
         expect(names).toHaveLength(32)
         expect(new Set(names).size).toBe(names.length)
         // No namespace prefixes leaked into the model-facing names.
