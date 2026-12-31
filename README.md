@@ -282,7 +282,7 @@ correct, the table incomplete, nothing that looks wrong. `describe_block` names
 the missing groups and `refresh_pivot` reinstates them, which is why the pair
 ships in the core surface rather than behind the flag.
 
-Set `LOGISHEETS_MCP_TOOLS=full` for 73: undo/redo, formatting, merges, comments,
+Set `LOGISHEETS_MCP_TOOLS=full` for 75: undo/redo, formatting, merges, comments,
 checkpoints, block move/resize, cross-block links, block permissions,
 `chart_suggest`, defining and renaming names, raw row/column structure. Mutating tools carry MCP's
 `readOnlyHint` / `destructiveHint` annotations so a host can gate them behind

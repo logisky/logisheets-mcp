@@ -7,11 +7,17 @@
  * look right" — would pass a follower that drifted in a style, a block's
  * schema or a chart, and a follower that is subtly wrong is worse than none:
  * the person watching trusts it.
+ *
+ * One difference is by design, and only that one is set aside: the engine
+ * saves who created each block (its origin), and the follower signs a step
+ * with the agent's name, tool and intent where the agent's own engine has just
+ * `ai`. See `withoutOrigins`.
  */
 
 import {mkdtemp, readFile, readdir, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {inflateRawSync} from 'node:zlib'
 import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js'
 import type {CallToolResult} from '@modelcontextprotocol/sdk/types.js'
@@ -125,6 +131,48 @@ async function follow(dir: string) {
     }
     if (wb === undefined) throw new Error('the log has no reset')
     return {wb, info, craftStates}
+}
+
+/** Every part of a saved .xlsx, by name, in file order. */
+function parts(xlsx: Uint8Array): Array<[string, Buffer]> {
+    const b = Buffer.from(xlsx)
+    const end = b.lastIndexOf(Buffer.from('PK\x05\x06', 'latin1'))
+    if (end < 0) throw new Error('not a zip file')
+    const out: Array<[string, Buffer]> = []
+    let at = b.readUInt32LE(end + 16)
+    for (let n = b.readUInt16LE(end + 10); n > 0; n--) {
+        const method = b.readUInt16LE(at + 10)
+        const size = b.readUInt32LE(at + 20)
+        const nameLen = b.readUInt16LE(at + 28)
+        const name = b.toString('utf8', at + 46, at + 46 + nameLen)
+        const local = b.readUInt32LE(at + 42)
+        const start =
+            local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28)
+        const data = b.subarray(start, start + size)
+        out.push([name, method === 0 ? data : inflateRawSync(data)])
+        at += 46 + nameLen + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32)
+    }
+    return out
+}
+
+const ORIGIN = /<origin\b[^>]*?(?:\/>|>[\s\S]*?<\/origin>)/g
+const HOST_DATA = 'logisheets/data.xml'
+
+/** The parts of a saved .xlsx with the block origins taken out of the one
+ *  part that holds them; everything else byte for byte. */
+function withoutOrigins(xlsx: Uint8Array): Array<[string, string]> {
+    return parts(xlsx).map(([name, data]) => [
+        name,
+        name === HOST_DATA
+            ? data.toString('utf8').replace(ORIGIN, '')
+            : data.toString('base64'),
+    ])
+}
+
+/** The block origins a saved .xlsx holds, as written. */
+function origins(xlsx: Uint8Array): string[] {
+    const data = parts(xlsx).find(([name]) => name === HOST_DATA)?.[1]
+    return data?.toString('utf8').match(ORIGIN) ?? []
 }
 
 async function historyEntries(client: unknown) {
@@ -288,7 +336,17 @@ describe('follow mode', () => {
         }
 
         const {wb} = await follow(dir)
-        expect(Buffer.from(wb.save())).toEqual(Buffer.from(session.workbook.save()))
+        const mine = wb.save()
+        const agents = session.workbook.save()
+        expect(withoutOrigins(mine)).toEqual(withoutOrigins(agents))
+        // The agent's file says only that an AI made its blocks; the follower's
+        // says which one, with what tool and why.
+        expect(origins(agents)).toEqual(['<origin author="ai"/>', '<origin author="ai"/>'])
+        const signed = origins(mine)
+        expect(signed).toHaveLength(2)
+        expect(signed[0]).toContain('author="ai:test-host" label="create_block"')
+        expect(signed[0]).toContain('Set up the sales table')
+        expect(signed[1]).toContain('author="ai:test-host" label="create_analysis_block"')
 
         // The follower's history is the agent's calls: one step each, signed
         // by the host and carrying the tool and the intent.

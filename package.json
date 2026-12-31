@@ -1,6 +1,6 @@
 {
     "name": "logisheets-mcp",
-    "version": "0.7.0",
+    "version": "0.8.0",
     "description": "An MCP server that gives an AI agent a real, Excel-compatible spreadsheet engine to compute in and remember in — deterministic formulas, structured block memory addressed by (block, key, field), and a real .xlsx out.",
     "mcpName": "io.github.logisky/logisheets-mcp",
     "type": "module",
@@ -33,8 +33,8 @@
     "dependencies": {
         "@modelcontextprotocol/sdk": "^1.30.0",
         "@napi-rs/keyring": "^2.1.3",
-        "logisheets-logician": "^1.18.0",
-        "logisheets-runtime": "^1.18.0",
+        "logisheets-logician": "^1.21.1",
+        "logisheets-runtime": "^1.21.1",
         "mysql2": "^3.27.0",
         "pg": "^8.23.1",
         "pg-cursor": "^2.22.1"
